@@ -34,15 +34,14 @@ export function facebookLogin(
     )
   )
     return "rejected";
+  if (!/^\/(?:login(?:\/|\.php)?)?$/.test(location.pathname))
+    return inbox ? "authenticated" : "waiting";
   const pass = Array.from(
     document.querySelectorAll<HTMLInputElement>(
       'input[type="password"],input[name="pass"]',
     ),
   ).find(visible);
-  if (!pass)
-    return /\/messages(?:\/|$)/.test(location.pathname)
-      ? "authenticated"
-      : "waiting";
+  if (!pass) return "waiting";
   const root = pass.closest("form") ?? document;
   const email = Array.from(
     root.querySelectorAll<HTMLInputElement>(

@@ -1,4 +1,6 @@
+import type { ChatProvider, WebChatBounds, WebChatProvider, WebChatStatus } from "./chat-providers.ts";
 import type { FileSendResult, StagedFile } from "./uploads.ts";
+import type { VnCredentials, VnCursor, VnMessage, VnSavedSignIn, VnSend, VnSession } from "./vn360plus.ts";
 // Kiểu dữ liệu Messenger lấy từ master-chat (bộ đọc DOM, vault) + kiểu cho giao diện Y!M.
 export type Platform = "messenger-personal";
 
@@ -101,6 +103,7 @@ export type State = {
   version: 1;
   accounts: Account[];
   conversations: Conversation[];
+  vn360plus?: VnSavedSignIn;
 };
 export const emptyState = (): State => ({ version: 1, accounts: [], conversations: [] });
 
@@ -179,6 +182,9 @@ export const ZOOMS = [1, 1.25, 1.5, 1.75, 2];
 // Cỡ chữ (nhân thêm trên zoom): nhỏ / vừa / lớn / rất lớn.
 export const TEXT_SIZES = [0.85, 0.92, 1, 1.1];
 
+export type WebChatInbox = { contacts: ContactView[]; name?: string; avatar?: string };
+export type WebChatConnections = Partial<Record<WebChatProvider, WebChatInbox>>;
+
 export type Bridge = {
   platform: string;
   minimize(): void;
@@ -187,13 +193,33 @@ export type Bridge = {
   buzz(): void;
   showAbout(): void;
   openIm(contactId: string): void;
+  openChatProvider(provider: ChatProvider): void;
+  layoutWebChat(bounds: WebChatBounds): void;
+  retryWebChat(): void;
+  openWebChatInBrowser(): void;
+  onWebChatStatus(cb: (status: WebChatStatus) => void): () => void;
+  restoringProviders(): Promise<boolean>;
+  onProvidersRestored(cb: () => void): () => void;
+  webChatConnections(): Promise<WebChatConnections>;
+  onWebChatConnections(cb: (connections: WebChatConnections) => void): () => void;
+  openWebChatContact(provider: WebChatProvider, id: string): void;
+  vnSession(): Promise<VnSession>;
+  onVnSession(cb: (session: VnSession) => void): () => void;
+  vnSignIn(credentials: VnCredentials): Promise<void>;
+  vnCancelSignIn(): void;
+  vnRegister(): void;
+  vnSignOut(): Promise<void>;
+  openVnChat(username: string): void;
+  vnMessages(cursor: VnCursor): Promise<VnMessage[]>;
+  vnSend(message: VnSend): Promise<VnMessage>;
+  vnRead(upTo: number): Promise<void>;
   detachIm(contactId: string): void;
   onImOpen(cb: (contactId: string, focus: boolean) => void): () => void;
   getSettings(): Promise<Settings & { skins: string[] }>;
   setSettings(patch: Partial<Settings>): void;
   onSettings(cb: (settings: Settings) => void): () => void;
   // Messenger thật
-  session(): Promise<SessionView>;
+  session(): Promise<SessionView | null>;
   onSession(cb: (s: SessionView) => void): () => void;
   signIn(input: SignIn): void;
   signOut(): void;

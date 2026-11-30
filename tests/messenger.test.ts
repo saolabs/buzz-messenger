@@ -359,6 +359,38 @@ test("DOM observer records mutations while replayed IDs remain stable", async ()
     d.window.close();
   }
 });
+test("inbox cursor ignores unrelated page changes and detects row changes and grid replacement", async () => {
+  const { d, run } = fixture();
+  try {
+    const { document } = d.window;
+    const grid = document.querySelector('[role="grid"]')!;
+    const row = grid.querySelector("a")!;
+    row.setAttribute("aria-label", "Tôi là DEV");
+    const initial = run("inbox");
+    assert.equal(initial.threads[0].unread, false);
+    document.querySelector("[contenteditable]")!.textContent = "draft";
+    await Promise.resolve();
+    assert.equal(run("inbox", { inboxCursor: initial.cursor }), null);
+
+    row.setAttribute("aria-label", "Tin nhắn chưa đọc");
+    await Promise.resolve();
+    const updated = run("inbox", { inboxCursor: initial.cursor });
+    assert.notEqual(updated.cursor, initial.cursor);
+    assert.equal(updated.threads[0].unread, true);
+    assert.equal(run("inbox", { inboxCursor: updated.cursor }), null);
+
+    grid.replaceWith(grid.cloneNode(true));
+    const replaced = run("inbox", { inboxCursor: updated.cursor });
+    assert.notEqual(replaced.cursor, updated.cursor);
+
+    const block = document.createElement("h1");
+    block.textContent = "You are temporarily blocked";
+    document.body.append(block);
+    assert.throws(() => run("inbox", { inboxCursor: replaced.cursor }), /tạm thời chặn/);
+  } finally {
+    d.window.close();
+  }
+});
 test("semantic inbox snippets retain preview without turning unread labels into messages", () => {
   const { d, run } = fixture();
   try {

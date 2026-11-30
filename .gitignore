@@ -6,3 +6,16 @@ _extracted/
 node_modules/
 out/
 dist/
+
+# Local configuration, credentials, signing keys, and agent logs.
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p8
+*.p12
+*.pfx
+key.secure
+data.vault*
+.lcagent/

@@ -1,11 +1,15 @@
 import { createRoot } from "react-dom/client";
-import { BuddyWindow } from "./buddy.tsx";
+import { MessengerWindow } from "./buddy.tsx";
+import { HomeWindow } from "./home.tsx";
 import { ImWindow } from "./im.tsx";
 import { LangContext } from "./i18n.ts";
 import { useEffect } from "react";
 import { ZOOMS } from "../core/types.ts";
+import { isWebChatProvider } from "../core/chat-providers.ts";
 import { SkinContext, useSettings, useSkinColors, ViewContext } from "./skin.tsx";
 import "./styles.css";
+import { WebChat } from "./web-chat.tsx";
+import { VnChat } from "./vn-chat.tsx";
 
 function App() {
   const { settings, skins } = useSettings();
@@ -27,10 +31,14 @@ function App() {
   if (!settings) return null;
   document.documentElement.lang = settings.lang;
   document.documentElement.style.setProperty("--ts", String(settings.textSize));
+  const [view, provider] = location.hash.slice(1).split("/");
+  const webChat = view === "webChat" && isWebChatProvider(provider);
   return (
     <SkinContext value={settings.skin}>
       <ViewContext value={{ zoom, textSize: settings.textSize, tabbed: settings.tabbed }}>
-        <LangContext value={settings.lang}>{location.hash === "#im" ? <ImWindow /> : <BuddyWindow skins={skins} />}</LangContext>
+        <LangContext value={settings.lang}>
+          {view === "im" ? <ImWindow /> : view === "messenger" ? <MessengerWindow skins={skins} /> : view === "vnChat" && provider ? <VnChat username={decodeURIComponent(provider)} /> : webChat ? <WebChat provider={provider} /> : <HomeWindow skins={skins} />}
+        </LangContext>
       </ViewContext>
     </SkinContext>
   );

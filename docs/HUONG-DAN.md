@@ -12,7 +12,7 @@ Tải bản dành cho máy của bạn tại [GitHub Releases](https://github.co
 
 - **Windows x64:** chạy file `setup.exe` để cài hoặc mở file `portable.exe` để dùng trực tiếp.
 - **Mac:** chọn `arm64` cho Apple Silicon, `x64` cho Intel. Mở DMG và kéo app vào Applications, hoặc giải nén ZIP.
-- **Linux x64:** cấp quyền chạy cho AppImage rồi mở, hoặc cài DEB qua trình quản lý gói của Debian/Ubuntu. Vault cần kho khóa hệ điều hành hoạt động.
+- **Linux x64:** cấp quyền chạy cho AppImage rồi mở, hoặc cài DEB qua trình quản lý gói của Debian/Ubuntu.
 
 File đầy đủ có dạng `buzz-messenger-<version>-<platform>-<arch>...`. Xem [bảng chọn bộ cài](../README.vi.md#tải-và-cài-đặt).
 
@@ -107,7 +107,7 @@ Skin, ngôn ngữ, độ phóng, cỡ chữ và lựa chọn gom tab được l�
 | --- | --- |
 | Skin, ngôn ngữ, độ phóng, cỡ chữ, chế độ tab | `settings.json` |
 | Tài khoản, mật khẩu của phiên, cookie, PIN đã lưu và lịch sử chat | Vault mã hóa trong `secure/` |
-| Khóa vault | `secure/key.secure`, được bọc bằng kho khóa hệ điều hành |
+| Khóa vault | `secure/local.key`, nằm cùng thư mục với dữ liệu mã hóa `secure/local.vault`; ai đọc được cả hai tệp thì giải mã được |
 
 Vault giữ tối đa 5.000 tin gần nhất cho mỗi cuộc trò chuyện. Đây là lịch sử cục bộ phục vụ hiển thị, không phải bản sao lưu đầy đủ của Messenger.
 
@@ -130,7 +130,6 @@ App kết nối với Facebook/Messenger và tải nội dung từ các nguồn 
 | Facebook báo tạm chặn tính năng | Xử lý thông báo trong Messenger; hạn chế tiếp tục thử liên tục. |
 | Ảnh hoặc tin thoại không tải | Mở đúng hội thoại trong Messenger để kiểm tra nội dung và trạng thái khôi phục lịch sử. |
 | App thiếu ảnh khung, skin hoặc mặt cười khi chạy từ mã nguồn | Kiểm tra `resources/ym/` có đủ tài nguyên. Nếu cần tạo lại từ bộ cài gốc, chạy `npm run extract`; xem tài liệu phát triển. |
-| Lỗi kho khóa trên Linux | Kiểm tra GNOME Keyring/KWallet và phiên desktop. App không dùng lưu trữ plaintext thay thế. |
 | Vault hỏng hoặc mất khóa | Giữ nguyên cả thư mục `secure/` để chẩn đoán; app không tự tạo khóa mới đè lên vault đã có. |
 
 ## Giới hạn hiện tại

@@ -1,0 +1,223 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { mergeVnMessages, type VnMessage, type VnSend, type VnSession } from "../core/vn360plus.ts";
+import { Avatar, statusIcon, useAvatar } from "./buddy.tsx";
+import { Composer } from "./composer.tsx";
+import { Frame, useZoomItems, type Menu } from "./frame.tsx";
+import { ToolbarButton } from "./im.tsx";
+import { useLang, useT } from "./i18n.ts";
+import { Rich, useEmoticons } from "./rich.tsx";
+import { Icon, playSound, Slice } from "./skin.tsx";
+
+const BUZZ = "BUZZ!!!";
+// Gõ tay "buzz!!!" cũng là BUZZ, như cửa sổ Messenger.
+const isBuzzText = (text: string) => /^buzz!+$/i.test(text.trim());
+
+export function useVnSession() {
+  const [session, setSession] = useState<VnSession>({ phase: "loading" });
+  useEffect(() => {
+    let changed = false;
+    const unsubscribe = window.ym.onVnSession(next => { changed = true; setSession(next); });
+    void window.ym.vnSession().then(initial => { if (!changed) setSession(initial); });
+    return () => { changed = true; unsubscribe(); };
+  }, []);
+  return session;
+}
+
+export function vnErrorKey(error: string) {
+  switch (error) {
+    case "invalid": return "vn360plus.invalid";
+    case "expired": return "vn360plus.expired";
+    case "rateLimited": return "vn360plus.rateLimited";
+    case "storage": return "vn360plus.storage";
+    default: return "vn360plus.unavailable";
+  }
+}
+
+export function VnChat({ username }: { username: string }) {
+  const t = useT();
+  const lang = useLang();
+  const session = useVnSession();
+  const signedIn = session.phase === "signedIn";
+  const friend = signedIn && session.friends.find(person => person.username === username);
+  const target = friend ? friend.last_message?.id : undefined;
+  const [messages, setMessages] = useState<VnMessage[]>([]);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [older, setOlder] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [sendError, setSendError] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const latest = useRef(0);
+  const initialized = useRef(false);
+  const pending = useRef(new Map<string, VnSend>());
+  const [shaking, setShaking] = useState(false);
+  const emoticons = useEmoticons();
+  const zoomItems = useZoomItems();
+  const shake = () => {
+    playSound("buzz.wav");
+    window.ym.buzz();
+    setShaking(true);
+    setTimeout(() => setShaking(false), 500);
+  };
+  const sending = useRef(false);
+  const readThrough = useRef(0);
+  const history = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
+  const preserveOffset = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    if (!friend || (initialized.current && (target ?? 0) <= latest.current)) return;
+    let canceled = false;
+    const fetchMessages = async () => {
+      try {
+        let cursor = latest.current;
+        do {
+          const incoming = await window.ym.vnMessages(cursor ? { after: cursor } : {});
+          if (canceled) return;
+          if (!initialized.current) setOlder(incoming.length === 50);
+          const fresh = incoming.filter(message => message.id > latest.current && message.from === username);
+          if (initialized.current && fresh.length) {
+            const buzz = fresh.some(message => message.type === "buzz");
+            if (buzz) shake();
+            else playSound("message.wav");
+          }
+          const next = incoming.at(-1)?.id ?? cursor;
+          latest.current = Math.max(latest.current, next);
+          setMessages(all => mergeVnMessages(all, incoming));
+          initialized.current = true;
+          if (next <= cursor || incoming.length < 50) break;
+          cursor = next;
+        } while (cursor < (target ?? 0));
+        setLoadError(false);
+      } catch { if (!canceled) setLoadError(true); }
+      finally { if (!canceled) setLoading(false); }
+    };
+    void fetchMessages();
+    return () => { canceled = true; };
+  }, [Boolean(friend), target, retry, session.error, username]);
+
+  const unread = messages.findLast(message => message.from === username && !message.read_at)?.id;
+  useEffect(() => {
+    const mark = () => {
+      if (!document.hasFocus() || !unread || unread <= readThrough.current) return;
+      readThrough.current = unread;
+      void window.ym.vnRead(unread).catch(() => { if (readThrough.current === unread) readThrough.current = 0; });
+    };
+    mark();
+    window.addEventListener("focus", mark);
+    return () => window.removeEventListener("focus", mark);
+  }, [unread]);
+
+  useLayoutEffect(() => {
+    const el = history.current;
+    if (!el) return;
+    if (preserveOffset.current !== undefined) {
+      el.scrollTop = el.scrollHeight - preserveOffset.current;
+      preserveOffset.current = undefined;
+    } else if (pinned.current) el.scrollTop = el.scrollHeight;
+  }, [messages]);
+
+  const loadOlder = async () => {
+    const before = messages[0]?.id;
+    if (!before || loadingOlder) return;
+    setLoadingOlder(true);
+    try {
+      const batch = await window.ym.vnMessages({ before });
+      const el = history.current;
+      if (batch.length && el) preserveOffset.current = el.scrollHeight - el.scrollTop;
+      setMessages(all => mergeVnMessages(all, batch));
+      setOlder(batch.length === 50);
+      setLoadError(false);
+    } catch { setLoadError(true); }
+    finally { setLoadingOlder(false); }
+  };
+
+  const send = async (text: string): Promise<boolean> => {
+    const type: VnSend["type"] = isBuzzText(text) ? "buzz" : "text";
+    const content = type === "text" ? text.trim() : "";
+    if (!friend || sending.current || (type === "text" && !content)) return false;
+    sending.current = true;
+    setSendError(false);
+    // Gửi lại cùng nội dung sau lỗi dùng lại client_id, máy chủ không tạo tin trùng.
+    const key = JSON.stringify([type, content]);
+    const message = pending.current.get(key) ?? { type, body: content, client_id: crypto.randomUUID() };
+    pending.current.set(key, message);
+    try {
+      const sent = await window.ym.vnSend(message);
+      pinned.current = true;
+      setMessages(all => mergeVnMessages(all, [sent]));
+      pending.current.delete(key);
+      if (type === "buzz") shake();
+      return true;
+    } catch { setSendError(true); return false; }
+    finally { sending.current = false; }
+  };
+
+  const avatar = useAvatar((friend && friend.avatar_url) || undefined);
+  const myAvatar = useAvatar((session.phase === "signedIn" && session.me.avatar_url) || undefined);
+  const name = friend ? friend.name : username;
+  const me = session.phase === "signedIn" ? session.me : undefined;
+  const status = friend && friend.online ? "online" as const : "offline" as const;
+  const last = messages.findLast(message => message.from === username);
+  const clock = (at: string) => new Date(at).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" });
+  const menus: Menu[] = [
+    { label: t("menu.conversation"), items: [{ label: t("menu.closeWindow"), onClick: () => window.ym.close() }] },
+    { label: t("menu.edit"), items: [{ label: t("menu.copy"), onClick: () => document.execCommand("copy") }, { label: t("menu.selectAll"), onClick: () => document.execCommand("selectAll") }] },
+    { label: t("menu.view"), items: [...zoomItems] },
+    { label: t("menu.actions"), items: [{ label: t("menu.buzz"), disabled: !friend, onClick: () => void send(BUZZ) }] },
+    { label: t("menu.help"), items: [{ label: t("menu.about"), onClick: () => window.ym.showAbout() }] },
+  ];
+
+  return (
+    <div className={shaking ? "shake" : ""} style={{ height: "100%" }}>
+      <Frame title={`${name} (${t(`status.${status}`)})`} menus={menus}>
+        <div className="im-toolbar">
+          <ToolbarButton icon="images/video.png" w={24} h={31} label={t("im.video")} />
+          <ToolbarButton icon="images/voice.png" w={21} h={32} label={t("im.voice")} />
+          <div className="tb-spacer" />
+          <ToolbarButton icon="IMWindow/IMTheme.png" w={43} h={30} label={t("im.imvironment")} />
+          <ToolbarButton icon="IMWindow/Activities.png" w={33} h={31} label={t("im.activities")} />
+          <ToolbarButton icon="IMWindow/PhotoShare.png" w={32} h={28} label={t("im.photos")} />
+        </div>
+        <div className="im-friendbar">
+          <Icon src={statusIcon(status)} w={10} h={10} />
+          <span>{name}</span>
+          <span className="friend-msg">{friend ? friend.status : ""}</span>
+        </div>
+        <div className="im-toggle">
+          <button className="hot"><Icon src="IMWindow/im_view_toggle.png" n={8} states={[0, 2, 1]} w={23} h={12} /></button>
+          <div className="bevel" />
+        </div>
+        <div className="im-main">
+          <div className="im-left">
+            <div className="im-history" ref={history} onScroll={event => {
+              const el = event.currentTarget;
+              pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+            }}>
+              {loading && <div className="stamp" role="status">{t("im.loading")}</div>}
+              {loadError && <div className="send-error" role="alert">{t("vn360plus.unavailable")} <button className="load-more" onClick={() => setRetry(n => n + 1)}>{t("providers.retry")}</button></div>}
+              {older && messages.length > 0 && <div className="history-more"><button className="load-more" disabled={loadingOlder} onClick={() => void loadOlder()}>{t(loadingOlder ? "im.loadingHistory" : "im.loadHistory")}</button></div>}
+              {messages.map(message => (
+                <div key={message.id} className="line" data-message-id={message.id} title={clock(message.sent_at)}>
+                  <span className={`who ${message.from === username ? "them" : "me"}`}>{message.from === username ? name : me?.name ?? t("im.you")}</span>:{" "}
+                  {message.type === "buzz" ? <span className="buzz">{BUZZ}</span> : <Rich text={message.body} emoticons={emoticons} />}
+                </div>
+              ))}
+              {sendError && <div className="send-error" role="alert">{t("vn360plus.sendFailed")}</div>}
+            </div>
+            <Composer contactId={friend ? username : undefined} disabled={!friend} onSend={send} textOnly maxLength={2000} />
+          </div>
+          <Slice src="IMWindow/im_tb_disp_img_toggle_bg.png" m={[4, 4, 4, 4]} className="im-display">
+            <Avatar src={avatar} size={96} />
+            <Avatar src={myAvatar} size={48} />
+          </Slice>
+        </div>
+        <div className="im-statusbar">
+          {last && <>{t("im.last", { t: clock(last.sent_at) })}</>}
+          <span className="grow" />
+          <Icon src="images/resize_ctrl.png" w={16} h={16} />
+        </div>
+      </Frame>
+    </div>
+  );
+}

@@ -6,13 +6,42 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const { createServer } = require('node:http');
+const { createHash } = require('node:crypto');
 fromRepo('tsx/cjs');
 const { Browsers } = require(repo + '/electron/browser.ts');
 const { MessengerService } = require(repo + '/electron/messenger-service.ts');
 app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'buzz-pagination-fixture-')));
 const timer = setTimeout(() => { console.error('Pagination integration timeout'); app.exit(1); }, 60000);
+async function checkSocketDiagnostics(monitor) {
+  const secretFixture = 'fixture WebSocket payload';
+  const server = createServer();
+  server.on('upgrade', (request, socket) => {
+    const accept = createHash('sha1').update(request.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    const payload = Buffer.from(secretFixture);
+    socket.end(Buffer.concat([Buffer.from([0x81, payload.length]), payload]));
+  });
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  const lines = [], originalLog = console.log;
+  console.log = (...args) => { lines.push(args.join(' ')); originalLog(...args); };
+  try {
+    await monitor.executeJavaScript(`new Promise((resolve, reject) => {
+      const socket = new WebSocket('ws://127.0.0.1:${server.address().port}');
+      socket.onmessage = () => resolve();
+      socket.onerror = () => reject(new Error('Local fixture socket failed'));
+    })`);
+    await new Promise(resolve => setTimeout(resolve, 400));
+    assert.ok(lines.some(line => line.includes('WebSocket: 1 incoming frames')));
+    assert.ok(lines.every(line => !line.includes(secretFixture)));
+  } finally {
+    console.log = originalLog;
+    server.close();
+  }
+}
 const inbox = `<!doctype html><div role="grid" aria-label="Chats" style="height:260px;overflow:hidden"><div id="viewport" style="height:260px;overflow-y:auto"></div></div><script>
   const viewport=document.querySelector('#viewport');let count=20,busy=false;
+  window.inboxScrolls=0;viewport.addEventListener('scroll',()=>window.inboxScrolls++);
   const render=()=>{viewport.innerHTML=Array.from({length:count},(_,i)=>'<a style="display:block;height:40px" href="/messages/t/'+(i+1)+'/"><span dir="auto">Fixture '+i+'</span></a>').join('')};
   render();viewport.addEventListener('scroll',()=>{if(!busy&&count<400&&viewport.scrollTop+viewport.clientHeight>=viewport.scrollHeight-4){busy=true;setTimeout(()=>{count+=20;render();busy=false},900)}});
 </script>`;
@@ -38,6 +67,14 @@ app.whenReady().then(async () => {
     :new Response(new URL(req.url).pathname.startsWith('/messages/t/')?chat:inbox,{headers:{'content-type':'text/html'}}));
   session.webRequest.onBeforeRequest({urls:['http://*/*']},(_details,cb)=>cb({cancel:true}));
   const first=await browsers.scanInbox('fb');
+  const monitor=browsers.monitors.get('fb').webContents;
+  if (process.env.BUZZ_INBOX_DIAGNOSTICS === '1') await checkSocketDiagnostics(monitor);
+  assert.equal(await browsers.readInboxUpdate('fb',first.cursor),undefined);
+  await monitor.executeJavaScript(`document.querySelector('#viewport a').setAttribute('aria-label','Unread')`);
+  const updated=await browsers.readInboxUpdate('fb',first.cursor);
+  assert.equal(updated.threads[0].unread,true);
+  assert.equal(await browsers.readInboxUpdate('fb',updated.cursor),undefined);
+  assert.equal(await monitor.executeJavaScript('window.inboxScrolls'),0,'background inbox read scrolled the list');
   const second=await browsers.scanInbox('fb',true);
   const frontier=browsers.inboxOffsets.get('fb');
   const third=await browsers.scanInbox('fb',true);

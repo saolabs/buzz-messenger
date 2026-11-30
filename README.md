@@ -66,7 +66,7 @@ The development log records testing on macOS. Windows and Linux packaging target
 
 ## Run from source
 
-You need **Node.js 22 LTS, version 22.13 or later in that release line**, npm, and a desktop environment that can run Electron. Linux also needs an OS key store, such as GNOME Keyring or KWallet, to open the vault.
+You need **Node.js 22 LTS, version 22.13 or later in that release line**, npm, and a desktop environment that can run Electron.
 
 Runtime assets live in `resources/ym/` and are included with the project. From the project directory, run:
 
@@ -75,13 +75,15 @@ npm ci
 npm run dev
 ```
 
+To develop against a local VN360Plus server, copy `.env.example` to `.env` and set `BUZZ_VN360PLUS_ORIGIN` to its loopback origin, such as `http://127.0.0.1:8360`. Leave the value empty to use production. Packaged builds use `https://vn360plus.com`. Sign in from the app. Store signing credentials in GitHub Actions secrets when building in CI.
+
 Python 3 and the original Yahoo installer are only needed to regenerate assets. See the [asset workflow](docs/PHAT-TRIEN.md#tài-nguyên-giao-diện).
 
 Sign in to Facebook in the app. If Facebook requests verification or a history recovery PIN, complete the prompt in the Messenger window that opens. See the [usage and troubleshooting guide, in Vietnamese](docs/HUONG-DAN.md).
 
 ## Local data
 
-Account details, cookies, saved PINs, and conversation history are stored in an AES-256-GCM encrypted vault. Electron's `safeStorage` protects the vault key. The app refuses to open the vault without an available key store and has no plaintext storage fallback.
+Buzz saves remembered sign-ins and conversation data locally. It encrypts the vault with AES-256-GCM using a key stored in the same app data directory. Access to both files allows decryption. Previous encrypted vaults stay on disk. Sign in again once when switching to this storage format.
 
 **Remember** controls whether the password and cookies are retained after a normal exit. Signing out clears the app session's cookies; the password is retained only if Remember was selected. See [storage and session details, in Vietnamese](docs/HUONG-DAN.md#du-lieu-va-phien-dang-nhap).
 

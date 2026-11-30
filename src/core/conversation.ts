@@ -179,7 +179,7 @@ const realPreview = (preview?: string) => {
 // changed: cần đọc lại tin — nội dung xem trước đổi thật (không tính thời gian "· 5 phút") hoặc vừa chuyển sang chưa đọc.
 // (Không dùng chữ ký của cả dòng inbox: dòng này đổi liên tục nên mỗi lượt quét đọc lại hàng loạt hội thoại.)
 // hinted: riêng phần nội dung xem trước đổi (dùng khi đọc tin thất bại).
-export function reconcileInbox(state: State, accountId: string, scan: InboxScan): { changed: string[]; hinted: string[] } {
+export function reconcileInbox(state: State, accountId: string, scan: InboxScan, detectNew = false): { changed: string[]; hinted: string[] } {
   const account = state.accounts.find((a) => a.id === accountId);
   if (!account) throw new Error("Tài khoản không tồn tại.");
   const changed: string[] = [];
@@ -198,6 +198,8 @@ export function reconcileInbox(state: State, accountId: string, scan: InboxScan)
         discoveredAt: scan.scannedAt,
       };
       state.conversations.push(c);
+      // A newly visible unread row is worth checking, but needs a real message timestamp to open a chat.
+      if (detectNew && thread.unread) changed.push(c.id);
     } else {
       c.url = thread.url;
       if (thread.name) c.name = thread.name;

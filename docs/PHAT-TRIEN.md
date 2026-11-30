@@ -31,7 +31,7 @@ npm run build
 | `electron/preload.ts` | API `window.ym` nối giao diện React với main process. |
 | `electron/messenger-service.ts` | Một tài khoản Facebook trong mỗi phiên: đăng nhập, danh bạ, đồng bộ, sự kiện tin mới, media và gửi tin. |
 | `electron/browser.ts` | Quản lý Chromium nhúng, cookie, login/PIN, inbox, trang live và worker đọc/gửi. |
-| `electron/vault.ts` | Đọc/ghi state mã hóa, bảo vệ khóa bằng `safeStorage`, tuần tự hóa thay đổi. |
+| `electron/vault.ts` | Đọc/ghi state mã hóa, tạo và đọc khóa cục bộ, tuần tự hóa thay đổi. |
 | `src/core/messenger.ts` | Bộ đọc DOM Messenger và thao tác soạn/gửi theo ngữ nghĩa của trang. |
 | `src/core/conversation.ts` | Đối soát inbox, gộp/sắp xếp lịch sử và nhận diện tin đến khi online. |
 | `src/core/` | Kiểu dữ liệu, đăng nhập, PIN, readiness, URL, media, mã hóa, task pool và emoticon. |
@@ -80,7 +80,7 @@ Mốc chờ 60 giây trả lỗi về giao diện; nó không bảo đảm tác 
 ### Vault và settings
 
 - `settings.json` chứa tùy chỉnh giao diện tại `app.getPath("userData")`.
-- `secure/` chứa vault mã hóa AES-256-GCM và khóa được bọc bởi `safeStorage`.
+- `secure/local.vault` chứa dữ liệu mã hóa AES-256-GCM. Khóa ngẫu nhiên được lưu ở `secure/local.key` trong cùng thư mục.
 - Ghi vault qua tệp tạm rồi đổi tên; thay đổi không làm state khác đi thì không ghi lại.
 - Vault có sẵn nhưng thiếu khóa hoặc không giải mã được phải báo lỗi, không tự đặt lại dữ liệu.
 - Remember điều khiển việc giữ mật khẩu/cookie sau phiên; không phải cam kết rằng các giá trị đó chưa từng được ghi vào vault trong phiên.

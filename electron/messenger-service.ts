@@ -7,12 +7,12 @@ import type { ContactSearchResult, GroupMembersResult } from "../src/core/types.
 import { Browsers } from "./browser.ts";
 import type { Vault } from "./vault.ts";
 import { arrivedWhileOnline, ingestLatest, ingestHistory, latestId, previewMessage, reconcileInbox } from "../src/core/conversation.ts";
-import type { Account, CallKind, ContactView, Conversation, ConversationView, LoadMoreResult, Message, SessionView, SignIn } from "../src/core/types.ts";
+import type { Account, CallKind, ContactView, Conversation, ConversationView, InboxScan, LoadMoreResult, Message, SessionView, SignIn } from "../src/core/types.ts";
 import type { MediaPayload } from "../src/core/media.ts";
 
 // Một tài khoản Facebook cho mỗi lần đăng nhập Y!M.
 const ACCOUNT = "fb";
-const INBOX_EVERY = 5_000;
+const INBOX_EVERY = 1_000; // Read the local inbox only when its DOM observer reports a change.
 // Như master-chat: trang live đã ở sẵn hội thoại, mỗi lượt chỉ đọc DOM nên quét 1s vẫn nhẹ.
 const WATCH_EVERY = 1_000;
 // Số hội thoại (chưa mở cửa sổ) đọc cùng lúc khi inbox báo đổi.
@@ -38,8 +38,8 @@ export class MessengerService {
   private session: SessionView = { phase: "signedOut", username: "", remember: false, autoSignIn: false, hasPin: false, autoPin: false };
   // Mốc đăng nhập: chỉ tin đến có giờ gửi từ mốc này trở đi mới tự bật cửa sổ chat.
   private onlineSince = 0;
-  // Đã có ít nhất một lượt quét sau đăng nhập (tín hiệu dự phòng từ inbox chỉ dùng từ lượt thứ hai).
-  private scansSinceOnline = 0;
+  private inboxCursor?: string;
+  private lastInbox = "";
   private loadingMore: Promise<LoadMoreResult> | null = null;
   private searchAbort?: AbortController;
   private searchOpenAbort = new AbortController();
@@ -49,7 +49,7 @@ export class MessengerService {
   private histories = new Map<string, Promise<LoadMoreResult>>();
   private watched = new Set<string>();
   private errors = new Map<string, string>();
-  private timers: ReturnType<typeof setTimeout>[] = [];
+  private timers = new Set<ReturnType<typeof setTimeout>>();
   private signInRun = 0;
   private stopped = false;
 
@@ -91,71 +91,91 @@ export class MessengerService {
     return this.session;
   }
 
-  // Mở app: "Sign in automatically" + đã nhớ mật khẩu → đăng nhập luôn.
-  start() {
+  canRestore() {
     const a = this.account();
-    if (a?.remember && a.autoSignIn && a.password)
-      void this.signIn({ username: a.username, password: a.password, remember: true, autoSignIn: true });
+    return Boolean(a?.remember && a.autoSignIn && a.cookies.some(raw => {
+      const cookie = raw as Electron.Cookie | null;
+      return cookie?.name === "c_user" && Boolean(cookie.value) &&
+        (cookie.expirationDate === undefined || cookie.expirationDate > Date.now() / 1000);
+    }));
   }
 
-  async signIn(input: SignIn) {
+  start(background = false) {
+    const a = this.account();
+    if (a?.remember && a.autoSignIn && (this.canRestore() || (!background && a.password))) {
+      return this.signIn({ username: a.username, password: a.password, remember: true, autoSignIn: true }, background);
+    }
+  }
+
+  async signIn(input: SignIn, background = false) {
     this.resetSearch();
     const run = ++this.signInRun;
+    this.clearTimers();
+    this.checks.clear();
+    this.inboxCursor = undefined;
+    this.lastInbox = "";
     const username = input.username.trim();
     const previous = this.account();
     if (previous && previous.username !== username) await this.browsers.signOut(ACCOUNT);
-    await this.vault.mutate((state) => {
-      const sameUser = previous?.username === username;
-      if (!sameUser) state.conversations = state.conversations.filter((c) => c.accountId !== ACCOUNT);
-      const next: Account = {
-        ...(sameUser ? previous! : { id: ACCOUNT, platform: "messenger-personal" as const, cookies: [] }),
-        id: ACCOUNT,
-        name: username,
-        platform: "messenger-personal",
-        username,
-        password: input.password,
-        remember: input.remember,
-        autoSignIn: input.remember && input.autoSignIn,
-        cookies: sameUser ? previous!.cookies : [],
-      };
-      if (!sameUser) delete next.facebookUserId;
-      state.accounts = [...state.accounts.filter((a) => a.id !== ACCOUNT), next];
-    });
+    if (!background) {
+      await this.vault.mutate((state) => {
+        if (run !== this.signInRun || this.stopped) return;
+        const saved = state.accounts.find(a => a.id === ACCOUNT);
+        const sameUser = saved?.username === username;
+        if (!sameUser) state.conversations = state.conversations.filter((c) => c.accountId !== ACCOUNT);
+        const next: Account = {
+          ...(sameUser ? saved : { id: ACCOUNT, platform: "messenger-personal" as const, cookies: [] }),
+          id: ACCOUNT,
+          name: username,
+          platform: "messenger-personal",
+          username,
+          password: input.password,
+          remember: input.remember,
+          autoSignIn: input.remember && input.autoSignIn,
+        };
+        if (!sameUser) delete next.facebookUserId;
+        state.accounts = [...state.accounts.filter((a) => a.id !== ACCOUNT), next];
+      });
+    }
+    if (run !== this.signInRun || this.stopped) return;
+    this.browsers.setBackgroundRestore(ACCOUNT, background);
     this.setSession({ phase: "signingIn", ...this.accountInfo(this.account()!), status: "connecting", error: undefined });
-    this.browsers.credentialsChanged(ACCOUNT);
+    this.browsers.credentialsChanged(ACCOUNT, false);
     await this.browsers.connect(ACCOUNT);
 
     let shown = false;
-    const deadline = Date.now() + SIGN_IN_TIMEOUT;
+    const deadline = Date.now() + (background ? 12_000 : SIGN_IN_TIMEOUT);
     while (run === this.signInRun && !this.stopped) {
       try {
         await this.scan();
         if (run !== this.signInRun) return;
+        this.browsers.setBackgroundRestore(ACCOUNT, false);
         this.onlineSince = Date.now();
-        this.scansSinceOnline = 0;
         this.setSession({ phase: "signedIn", status: undefined, error: undefined });
         this.loop(run);
         void this.refreshProfile(run);
         return;
       } catch {
+        if (run !== this.signInRun || this.stopped) return;
         const status = this.browsers.monitorStatus(ACCOUNT) ?? "";
-        if (/thất bại/i.test(status)) return this.failSignIn(run, "rejected");
+        if (/thất bại/i.test(status)) return this.failSignIn(run, background ? undefined : "rejected");
         // Facebook cần người dùng tự xử lý (mã xác minh, PIN, captcha) → hiện trang Messenger một lần.
-        const needsUser = /xác minh|PIN|kiểm tra/i.test(status);
+        const needsUser = /xác minh|PIN|kiểm tra|đăng nhập thủ công/i.test(status);
+        if (needsUser && background) return this.failSignIn(run);
         if (needsUser && !shown) {
           shown = true;
           await this.browsers.showMessenger(ACCOUNT).catch(() => undefined);
         }
         this.setSession({ status: needsUser ? "verify" : "connecting" });
-        if (Date.now() > deadline) return this.failSignIn(run, "timeout");
+        if (Date.now() > deadline) return this.failSignIn(run, background ? undefined : "timeout");
         await new Promise((r) => setTimeout(r, 2000));
       }
     }
   }
-  private async failSignIn(run: number, error: "rejected" | "timeout") {
+  private async failSignIn(run: number, error?: "rejected" | "timeout") {
     if (run !== this.signInRun) return;
     this.signInRun++;
-    await this.browsers.signOut(ACCOUNT);
+    await this.browsers.signOut(ACCOUNT, true);
     this.setSession({ phase: "signedOut", status: undefined, error });
   }
 
@@ -264,38 +284,67 @@ export class MessengerService {
 
   private clearTimers() {
     for (const t of this.timers) clearTimeout(t);
-    this.timers = [];
+    this.timers.clear();
   }
 
   // Hai vòng nền: quét inbox (buddy list + phát hiện tin mới) và đọc các hội thoại đang mở cửa sổ.
   private loop(run: number) {
     const every = (ms: number, fn: () => Promise<void>) => {
-      const tick = async () => {
-        if (run !== this.signInRun || this.stopped) return;
-        await fn().catch(() => undefined);
-        if (run === this.signInRun && !this.stopped) this.timers.push(setTimeout(tick, ms));
+      const schedule = () => {
+        const timer = setTimeout(async () => {
+          this.timers.delete(timer);
+          if (run !== this.signInRun || this.stopped) return;
+          await fn().catch(() => undefined);
+          if (run === this.signInRun && !this.stopped) schedule();
+        }, ms);
+        this.timers.add(timer);
       };
-      this.timers.push(setTimeout(tick, ms));
+      schedule();
     };
-    every(INBOX_EVERY, () => this.scan());
+    every(INBOX_EVERY, () => this.refreshInbox(run));
     every(WATCH_EVERY, () => this.refreshWatched());
   }
 
   private async scan(deep = false) {
+    const run = this.signInRun;
     const result = await this.browsers.scanInbox(ACCOUNT, deep);
-    const { changed, hinted } = await this.vault.mutate((state) => reconcileInbox(state, ACCOUNT, result));
+    await this.applyInbox(result, run, false);
+    if (!deep && run === this.signInRun && !this.stopped) {
+      this.inboxCursor = result.cursor;
+      this.lastInbox = JSON.stringify(result.threads);
+    }
+  }
+
+  private async refreshInbox(run: number) {
+    const result = await this.browsers.readInboxUpdate(ACCOUNT, this.inboxCursor);
+    if (!result || run !== this.signInRun || this.stopped) return;
+    const snapshot = JSON.stringify(result.threads);
+    if (snapshot !== this.lastInbox) await this.applyInbox(result, run, true);
+    if (run !== this.signInRun || this.stopped) return;
+    this.inboxCursor = result.cursor;
+    this.lastInbox = snapshot;
+  }
+
+  private async applyInbox(result: InboxScan, run: number, detectNew: boolean) {
+    const changes = await this.vault.mutate((state) => {
+      if (run !== this.signInRun || this.stopped) return;
+      return reconcileInbox(state, ACCOUNT, result, detectNew);
+    });
+    if (!changes || run !== this.signInRun || this.stopped) return;
+    const { changed, hinted } = changes;
     const contacts = this.contacts();
     const json = JSON.stringify(contacts);
     if (json !== this.lastContacts) {
       this.lastContacts = json;
       this.events.contacts(contacts);
     }
-    const primed = this.scansSinceOnline++ > 0;
+    if (this.session.phase !== "signedIn") return;
     if (changed.length) log(`inbox: ${changed.length} hội thoại đổi, ${hinted.length} đổi nội dung`);
     // Inbox đổi (tin mới, cảm xúc, "đã xem", thời gian "· 5 phút"…) chỉ là gợi ý để đọc lại; việc bật cửa sổ
     // do read() quyết định theo giờ gửi thật của tin. Đọc ở nền (không chặn lượt quét inbox sau), tối đa
     // CHECK_PARALLEL hội thoại cùng lúc.
-    for (const id of changed) if (!this.watched.has(id)) this.checks.set(id, primed && hinted.includes(id));
+    const hints = new Set(detectNew ? hinted : []);
+    for (const id of changed) if (!this.watched.has(id)) this.checks.set(id, this.checks.get(id) === true || hints.has(id));
     this.pumpChecks();
   }
   private lastContacts = "";
@@ -303,17 +352,19 @@ export class MessengerService {
   private checks = new Map<string, boolean>();
   private checking = 0;
   private pumpChecks() {
+    if (this.session.phase !== "signedIn" || this.stopped) return;
     while (this.checking < CHECK_PARALLEL && this.checks.size) {
       const [id, hinted] = this.checks.entries().next().value!;
       this.checks.delete(id);
       this.checking++;
-      void this.check(id, hinted).finally(() => {
+      void this.check(id, hinted).catch(() => undefined).finally(() => {
         this.checking--;
         this.pumpChecks();
       });
     }
   }
   private async check(id: string, hinted: boolean) {
+    const run = this.signInRun;
     if (this.watched.has(id)) return log(`bỏ qua kiểm tra "${this.conversationById(id)?.name}": cửa sổ đang mở`);
     // Đọc bằng trang live: có tin mới thì bật cửa sổ và cửa sổ dùng lại luôn trang này (khỏi tải Messenger lần hai);
     // không có thì đóng trang.
@@ -322,7 +373,9 @@ export class MessengerService {
     let ok = false;
     for (let n = 0; n < CHECK_RETRIES; n++) {
       if (n) await new Promise((r) => setTimeout(r, 1000));
+      if (run !== this.signInRun || this.stopped) return;
       ok = await this.read(id, "live");
+      if (run !== this.signInRun || this.stopped) return;
       if (!ok || !hinted || this.opening.has(id) || this.watched.has(id) || this.previewSeen(id)) break;
       if (n === CHECK_RETRIES - 1) log(`"${this.conversationById(id)?.name}": inbox đổi nhưng chưa thấy tin tương ứng`);
     }
@@ -631,7 +684,8 @@ export class MessengerService {
   watch(ids: string[], sender: number) {
     const next = new Set(ids);
     const mine = this.watchers.get(sender) ?? new Set<string>();
-    this.watchers.set(sender, next);
+    if (next.size) this.watchers.set(sender, next);
+    else this.watchers.delete(sender);
     const all = new Set([...this.watchers.values()].flatMap((s) => [...s]));
     for (const id of mine) if (!all.has(id)) this.browsers.unwatch(id);
     const added = ids.filter((id) => !this.watched.has(id));

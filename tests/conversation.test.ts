@@ -37,6 +37,17 @@ test("lần đọc đầu là lịch sử (không báo tin mới); lần sau ch�
   assert.equal(latestId(c), "3");
 });
 
+test("chỉ đưa hội thoại chưa đọc mới thấy vào hàng kiểm tra sau khi lấy mốc inbox", () => {
+  const s = state();
+  const first = scan([{ platformId: "old", unread: true }]);
+  assert.deepEqual(reconcileInbox(s, "fb", first).changed, []);
+  const next = scan([{ platformId: "new", unread: true }, { platformId: "read" }, ...first.threads]);
+  const { changed, hinted } = reconcileInbox(s, "fb", next, true);
+  assert.deepEqual(changed, [s.conversations.find(c => c.platformId === "new")!.id]);
+  assert.deepEqual(hinted, []);
+  assert.deepEqual(reconcileInbox(s, "fb", next, true).changed, []);
+});
+
 test("tin cũ lộ ra khi cuộn được chèn trước tin mới hơn, không nhảy xuống cuối", () => {
   const s = state();
   reconcileInbox(s, "fb", scan([{ platformId: "a" }]));

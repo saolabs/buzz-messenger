@@ -66,7 +66,7 @@ Thanh soạn có âm thanh vui đi kèm và định dạng chữ cục bộ; Mes
 
 ## Chạy từ mã nguồn
 
-Cần **Node.js 22.13 trở lên thuộc nhánh 22 LTS**, npm và môi trường desktop chạy được Electron. Linux cần kho khóa hệ điều hành, chẳng hạn GNOME Keyring hoặc KWallet, để mở vault.
+Cần **Node.js 22.13 trở lên thuộc nhánh 22 LTS**, npm và môi trường desktop chạy được Electron.
 
 Tài nguyên cần để chạy app nằm trong `resources/ym/` và được giữ cùng dự án. Chạy trong thư mục dự án:
 
@@ -75,13 +75,15 @@ npm ci
 npm run dev
 ```
 
+Khi phát triển với máy chủ VN360Plus cục bộ, sao chép `.env.example` thành `.env` và đặt `BUZZ_VN360PLUS_ORIGIN` thành địa chỉ loopback của máy chủ, ví dụ `http://127.0.0.1:8360`. Để trống để dùng production. Bản đóng gói dùng `https://vn360plus.com`. Đăng nhập trực tiếp trong app. Khi đóng gói trên CI, lưu thông tin ký ứng dụng trong GitHub Actions Secrets.
+
 Python 3 và bộ cài Yahoo gốc chỉ cần khi tạo lại tài nguyên. Xem [quy trình tài nguyên](docs/PHAT-TRIEN.md#tài-nguyên-giao-diện).
 
 Đăng nhập Facebook trong app. Nếu Facebook yêu cầu xác minh hoặc PIN khôi phục lịch sử, hoàn tất trong cửa sổ Messenger được mở ra. Xem [hướng dẫn sử dụng và xử lý sự cố](docs/HUONG-DAN.md).
 
 ## Dữ liệu trên máy
 
-Thông tin tài khoản, cookie, PIN đã lưu và lịch sử hội thoại được lưu trong vault mã hóa AES-256-GCM; khóa vault được bảo vệ bằng `safeStorage` của Electron. Ứng dụng từ chối mở vault khi không có kho khóa phù hợp, không chuyển sang lưu dạng văn bản thuần.
+Buzz lưu thông tin đăng nhập đã ghi nhớ và dữ liệu trò chuyện trên máy. Kho dùng AES-256-GCM với khóa nằm trong cùng thư mục dữ liệu của ứng dụng. Ai có cả hai tệp đều có thể giải mã. Các kho mã hóa cũ vẫn trên máy. Đăng nhập lại một lần khi chuyển sang cách lưu này.
 
 Tùy chọn **Remember** quyết định việc giữ mật khẩu và cookie sau khi thoát bình thường. Đăng xuất xóa cookie của phiên trong app; mật khẩu chỉ được giữ nếu đã chọn Remember. Chi tiết về lưu trữ và giới hạn nằm trong [hướng dẫn](docs/HUONG-DAN.md#du-lieu-va-phien-dang-nhap).
 

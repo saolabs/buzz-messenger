@@ -60,6 +60,16 @@ type Entry = {
   worker?: boolean;
   blocking?: boolean;
 };
+type InboxSnapshot = {
+  threads: InboxThread[];
+  revision: number;
+  cursor: string;
+  more: boolean;
+  nextOffset: number;
+};
+const logInboxSocket = (message: string) =>
+  console.log(`[buzz inbox ${new Date().toISOString()}] ${message}`);
+
 export class Browsers {
   private knownGroups = new Set<string>();
   private groupReads = new Map<string, { accountId: string; platformId: string; window: string; expires: number; result: GroupSnapshot }>();
@@ -144,6 +154,7 @@ export class Browsers {
   private bounds: Electron.Rectangle | null = null;
   private loginAttempts = new Map<string, { wcId: number; at: number }>();
   private loginBusy = new Set<number>();
+  private restoringSessions = new Set<string>();
   private bannerClicks = new Map<number, number>();
   private loginTimers = new Map<number, ReturnType<typeof setInterval>>();
   private challenges = new Set<number>();
@@ -185,7 +196,8 @@ export class Browsers {
         for (const raw of a.cookies) {
           const c = raw as Electron.Cookie;
           if (
-            !c.domain ||
+            !c?.domain ||
+            (c.expirationDate !== undefined && c.expirationDate <= Date.now() / 1000) ||
             !/(^|\.)facebook\.com$/.test(c.domain.replace(/^\./, ""))
           )
             continue;
@@ -209,7 +221,7 @@ export class Browsers {
             .then((cookies) =>
               this.vault.mutate((state) => {
                 const saved = state.accounts.find((x) => x.id === a.id);
-                if (saved)
+                if (saved && this.sessions.get(a.id) === existing)
                   saved.cookies = cookies.filter((c) =>
                     /(^|\.)facebook\.com$/.test(
                       (c.domain || "").replace(/^\./, ""),
@@ -539,21 +551,32 @@ export class Browsers {
     }
     return "blocked";
   }
+  setBackgroundRestore(accountId: string, restoring: boolean) {
+    if (restoring) this.restoringSessions.add(accountId);
+    else this.restoringSessions.delete(accountId);
+  }
+
   private async login(wc: WebContents, original: Account) {
-    if (wc.isDestroyed() || this.loginBusy.has(wc.id)) return;
+    if (wc.isDestroyed() || wc.isLoadingMainFrame() || this.loginBusy.has(wc.id)) return;
     this.loginBusy.add(wc.id);
     try {
       const url = facebookUrl(wc.getURL());
       const a = this.account(original.id); // Credentials may have been edited after the tab was opened.
-      if ((await this.restorePin(wc, a)) !== "absent") return;
+      this.assertNotRateLimited(a.id);
+      const userId = await this.facebookSessionUser(wc);
+      if (userId && a.facebookUserId && userId !== a.facebookUserId) {
+        this.loginStatus(wc, "Phiên Facebook không khớp tài khoản đã kết nối · kiểm tra trong Messenger.");
+        return;
+      }
       const probe = (await this.pinScript(
         wc,
         loginScript("probe"),
       )) as LoginProbe;
+      const restoring = this.restoringSessions.has(a.id);
       if (probe === "verification") {
         this.pause("Facebook đang yêu cầu xác minh đăng nhập.");
         this.loginStatus(wc, "Cần xác minh · hoàn tất trên trình duyệt");
-        if (!this.challenges.has(wc.id)) {
+        if (!restoring && !this.challenges.has(wc.id)) {
           this.challenges.add(wc.id);
           if (Notification.isSupported()) {
             const n = new Notification({
@@ -566,14 +589,12 @@ export class Browsers {
         }
         return;
       }
-      const authenticated =
-        (
-          await wc.session.cookies.get({
-            name: "c_user",
-            domain: ".facebook.com",
-          })
-        ).length > 0;
-      if (authenticated && probe !== "ready" && probe !== "rejected") {
+      if (userId) {
+        if (probe === "ready" || probe === "rejected") {
+          this.loginStatus(wc, "Facebook còn cookie phiên nhưng đang yêu cầu đăng nhập · kiểm tra trong Messenger.");
+          return;
+        }
+        if (!restoring && (await this.restorePin(wc, a)) !== "absent") return;
         this.loginAttempts.delete(a.id);
         this.challenges.delete(wc.id);
         this.loginStatus(wc, "Đã đăng nhập");
@@ -595,7 +616,7 @@ export class Browsers {
           return;
         }
         if (
-          (url.pathname === "/" || /login/.test(url.pathname)) &&
+          url.pathname === "/" &&
           !wc.isLoading()
         )
           await wc.loadURL(inboxUrl(a));
@@ -610,7 +631,7 @@ export class Browsers {
         return;
       }
       if (probe !== "ready") return;
-      if (!a.username || !a.password) {
+      if (restoring || !a.username || !a.password) {
         this.loginStatus(
           wc,
           "Chưa lưu thông tin đăng nhập · sửa tài khoản hoặc đăng nhập thủ công",
@@ -629,6 +650,11 @@ export class Browsers {
       }
       // Reserve per account before awaiting, so a visible tab and worker cannot submit concurrently.
       this.loginAttempts.set(a.id, { wcId: wc.id, at: Date.now() });
+      // The browser may have obtained a session while the login form was being inspected.
+      if (await this.facebookSessionUser(wc) || wc.isLoadingMainFrame() || wc.getURL() !== url.href) {
+        this.loginAttempts.delete(a.id);
+        return;
+      }
       const result = await this.pinScript(
         wc,
         loginScript("submit", a.username, a.password),
@@ -653,8 +679,9 @@ export class Browsers {
     e.view.webContents.reload();
     this.changed();
   }
-  credentialsChanged(accountId: string) {
+  credentialsChanged(accountId: string, reload = true) {
     this.loginAttempts.delete(accountId);
+    if (!reload) return;
     for (const e of this.entries.values())
       if (e.meta.accountId === accountId) this.retryLogin(e.meta.id);
   }
@@ -878,12 +905,12 @@ export class Browsers {
     this.pageRefreshes.set(wc, now);
     await this.native(wc, "read");
   }
+  private async facebookSessionUser(wc: WebContents) {
+    const cookies = await wc.session.cookies.get({ url: inboxUrl(), name: "c_user" });
+    return cookies[0]?.value;
+  }
   private async assertSession(wc: WebContents, account: Account) {
-    const cookies = await wc.session.cookies.get({
-      name: "c_user",
-      domain: ".facebook.com",
-    });
-    const userId = cookies[0]?.value;
+    const userId = await this.facebookSessionUser(wc);
     if (!userId)
       throw new Error("Tài khoản chưa đăng nhập Facebook trong ứng dụng.");
     const current = this.account(account.id);
@@ -998,23 +1025,20 @@ export class Browsers {
     });
   }
   // deep: người dùng cuộn buddy list xuống đáy → cuộn inbox xa hơn và chờ Facebook tải thêm hội thoại.
-  async scanInbox(accountId: string, deep = false): Promise<InboxScan> {
+  async scanInbox(accountId: string, deep = false): Promise<InboxScan & { cursor?: string }> {
     return this.serialized(`inbox:${accountId}`, async () => {
       this.assertNotRateLimited(accountId);
       const a = this.account(accountId);
       const view = await this.monitorView(a);
       const wc = view.webContents;
       await this.assertSession(wc, a);
-      await this.preparePage(
-        wc,
-        inboxUrl(a),
-        wc.getURL().includes("/messages/"),
-      );
-      let first:
-        { threads: InboxThread[]; revision: number; more: boolean } | undefined;
+      const url = wc.getURL();
+      if (!url || url === "about:blank" || facebookUrl(url).pathname === "/")
+        await wc.loadURL(inboxUrl(a));
+      let first: InboxSnapshot | undefined;
       for (let n = 0; n < 12; n++) {
         try {
-          if ((await this.restorePin(wc, a)) === "blocked") {
+          if (!this.restoringSessions.has(a.id) && (await this.restorePin(wc, a)) === "blocked") {
             this.showWorker(a.id, view);
             throw new Error(
               "Inbox đang yêu cầu PIN khôi phục. Kiểm tra cửa sổ Messenger.",
@@ -1031,14 +1055,14 @@ export class Browsers {
         throw new Error(
           "Chưa đọc được inbox. Mở tab tài khoản để hoàn tất đăng nhập/PIN.",
         );
+      if (!deep) return this.inboxSnapshot(first);
       await this.native(wc, "reset-inbox");
       await new Promise((r) => setTimeout(r, 150));
       const map = new Map<string, InboxThread>();
       const top = await this.native(wc, "inbox");
       for (const thread of top.threads as InboxThread[])
         map.set(thread.platformId, thread);
-      // Background scans refresh the head; explicit pagination resumes its frontier.
-      const offset = deep ? (this.inboxOffsets.get(accountId) ?? 0) : 0;
+      const offset = this.inboxOffsets.get(accountId) ?? 0;
       if (offset && top.more) {
         await this.native(wc, "seek-inbox", { scrollTop: offset });
         await new Promise((r) => setTimeout(r, 250));
@@ -1052,7 +1076,7 @@ export class Browsers {
         for (const thread of result.threads as InboxThread[])
           map.set(thread.platformId, thread);
         // Ở đáy danh sách Facebook mới tải thêm (có vòng xoay): chờ tối đa ~3s xem có thêm hội thoại không.
-        if (deep && !result.more) {
+        if (!result.more) {
           const before = map.size;
           for (let n = 0; n < 10 && !result.more; n++) {
             await new Promise((r) => setTimeout(r, 300));
@@ -1083,6 +1107,22 @@ export class Browsers {
       };
     });
   }
+  async readInboxUpdate(accountId: string, cursor: string | undefined): Promise<(InboxScan & { cursor: string }) | undefined> {
+    return this.serialized(`inbox:${accountId}`, async () => {
+      this.assertNotRateLimited(accountId);
+      const wc = this.monitors.get(accountId)?.webContents;
+      if (!wc || wc.isDestroyed() || wc.isLoadingMainFrame()) return;
+      const snapshot: InboxSnapshot | null = await this.native(wc, "inbox", { inboxCursor: cursor });
+      if (!snapshot) return;
+      await this.assertSession(wc, this.account(accountId));
+      if (process.env.BUZZ_INBOX_DIAGNOSTICS === "1")
+        logInboxSocket(`inbox snapshot: ${snapshot.threads.length} rows`);
+      return this.inboxSnapshot(snapshot);
+    });
+  }
+  private inboxSnapshot({ threads, more, revision, cursor }: InboxSnapshot): InboxScan & { cursor: string } {
+    return { threads, scannedAt: Date.now(), coverage: more ? "partial" : "visible", revision, cursor };
+  }
   private async monitorView(a: Account) {
     let view = this.monitors.get(a.id);
     if (!view || view.webContents.isDestroyed()) {
@@ -1098,8 +1138,43 @@ export class Browsers {
       view.setBounds({ x: 0, y: 0, width: 1100, height: 800 });
       this.protect(view.webContents, a);
       this.monitors.set(a.id, view);
+      if (process.env.BUZZ_INBOX_DIAGNOSTICS === "1") {
+        const wc = view.webContents;
+        wc.once("dom-ready", () => void this.observeInboxSocket(wc));
+      }
     }
     return view;
+  }
+  private async observeInboxSocket(wc: WebContents) {
+    const cdp = wc.debugger;
+    let incoming = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const frame = (_event: Electron.Event, method: string) => {
+      if (method !== "Network.webSocketFrameReceived") return;
+      incoming++;
+      timer ??= setTimeout(() => {
+        logInboxSocket(`WebSocket: ${incoming} incoming frames`);
+        incoming = 0;
+        timer = undefined;
+      }, 250);
+    };
+    const stop = () => {
+      clearTimeout(timer);
+      cdp.off("message", frame);
+      cdp.off("detach", stop);
+      wc.off("destroyed", stop);
+    };
+    try {
+      if (!cdp.isAttached()) cdp.attach("1.3");
+      cdp.on("message", frame);
+      cdp.once("detach", stop);
+      wc.once("destroyed", stop);
+      await cdp.sendCommand("Network.enable");
+      logInboxSocket("WebSocket diagnostics enabled");
+    } catch {
+      stop();
+      logInboxSocket("WebSocket diagnostics unavailable");
+    }
   }
   // Y!M: mở trang inbox ẩn để luồng tự đăng nhập (protect → login) chạy; scanInbox chỉ đọc khi đã có phiên.
   async connect(accountId: string) {
@@ -1281,7 +1356,7 @@ export class Browsers {
         "Hoàn tất xác minh trong cửa sổ Messenger rồi đóng cửa sổ đó để cập nhật.",
       );
     let view = this.liveViews.get(c.id);
-    if (!view || view.webContents.isDestroyed()) {
+    if (!view?.webContents || view.webContents.isDestroyed()) {
       view = new WebContentsView({
         webPreferences: {
           session: await this.accountSession(a),
@@ -1292,8 +1367,13 @@ export class Browsers {
         },
       });
       view.setBounds({ x: 0, y: 0, width: 1100, height: 800 });
-      this.protect(view.webContents, a);
       this.liveViews.set(c.id, view);
+      const created = view;
+      const contents = created.webContents;
+      contents.once("destroyed", () => {
+        if (this.liveViews.get(c.id) === created) this.liveViews.delete(c.id);
+      });
+      this.protect(contents, a);
     }
     const wc = view.webContents;
     await this.assertSession(wc, a);
@@ -2074,9 +2154,9 @@ export class Browsers {
   }
   // Đóng trang "live" của hội thoại khi cửa sổ chat đóng.
   unwatch(conversationId: string) {
-    const view = this.liveViews.get(conversationId);
+    const wc = this.liveViews.get(conversationId)?.webContents;
     this.liveViews.delete(conversationId);
-    if (view && !view.webContents.isDestroyed()) view.webContents.close();
+    if (wc && !wc.isDestroyed()) wc.close();
   }
   // Trạng thái đăng nhập mà trang inbox ẩn đang thấy (đang đăng nhập, cần xác minh, sai mật khẩu…).
   monitorStatus(accountId: string): string | undefined {
@@ -2110,11 +2190,13 @@ export class Browsers {
     for (const e of [...this.entries.values()])
       if (e.meta.accountId === accountId) this.close(e.meta.id);
     for (const map of [this.monitors, this.workers, this.liveViews])
-      for (const [key, view] of map)
-        if (this.pageAccounts.get(view.webContents) === accountId || key === accountId) {
-          if (!view.webContents.isDestroyed()) view.webContents.close();
+      for (const [key, view] of map) {
+        const wc = view.webContents;
+        if (!wc || this.pageAccounts.get(wc) === accountId || key === accountId) {
           map.delete(key);
+          if (wc && !wc.isDestroyed()) wc.close();
         }
+      }
     this.callWindows.close(accountId);
     this.loginAttempts.delete(accountId);
     this.rateLimitedAccounts.delete(accountId);
@@ -2138,12 +2220,16 @@ export class Browsers {
     this.uploadWindows.clear();
     for (const timer of this.loginTimers.values()) clearInterval(timer);
     this.loginTimers.clear();
-    for (const w of [
+    const contents = new Set([
       ...this.workers.values(),
       ...this.monitors.values(),
       ...this.liveViews.values(),
-    ])
-      if (!w.webContents.isDestroyed()) w.webContents.close();
+    ].map(view => view.webContents));
+    // Remove registry entries before close events can re-enter watch/unwatch.
+    this.workers.clear();
+    this.monitors.clear();
+    this.liveViews.clear();
+    for (const wc of contents) if (wc && !wc.isDestroyed()) wc.close();
     for (const e of [...this.entries.values()]) this.close(e.meta.id);
     this.callWindows.close();
   }

@@ -1,41 +1,28 @@
-# Buzz! Messenger v0.2.1
+# Buzz! Messenger v0.3.0
 
 ## What's new
 
-- Group chats have their own buddy-list section, sender names/nicknames, and a paginated member panel with admin labels. Click a member to open a private chat after Messenger verifies the recipient.
-- Send files and images with the attachment picker or drag and drop. Preview/remove selections before sending; dropping a file never sends it automatically. Limits: 10 files, 25 MB per file, 50 MB total.
-- The composer adds bundled sound clips and local text styling. Formatting affects Buzz only; Messenger receives plain text.
-- Contact search now queries Messenger beyond the loaded buddy list and resolves the actual private thread before opening it. Names with and without Vietnamese accents are supported.
-- Contact and older-message pagination now use the correct scrolling surfaces and wait for delayed Messenger history loads.
-- Improved message identity reconciliation prevents duplicate group rows when Messenger switches between names/nicknames or reloads history. Existing media and encrypted repair backups are retained.
-- Corrected multiline message rendering, composer layout, toolbar hover/pressed states and contact search width. The buddy window starts centered along the right screen edge; successful sign-in displays its connected icon for two seconds.
-- Added guarded Messenger web API enrichment for supported conversations, with DOM fallback before a send is attempted and no automatic resend after an uncertain result.
+- A new home window to choose a chat service.
+- VN 360plus chat: sign in with your vn360plus.com account, see friends, chat and send BUZZ! in a classic window.
+- Zalo: opens Zalo's own web chat (chat.zalo.me) inside the app.
+- English is the default language; branded About window.
+- Fixed duplicate, misplaced and mis-attached Messenger messages; opened threads are marked as seen.
 
-## Release validation fix
+## Storage change - please read
 
-The v0.2.0 build was not published: CI caught a group fixture checking the buddy list before its contacts IPC response arrived. v0.2.1 waits for the actual group row and adds a delayed contacts response to reproduce that ordering. The application features are unchanged from the prepared v0.2.0 build.
+- Buzz no longer uses the system key store (Keychain, DPAPI, GNOME Keyring/KWallet). Saved sign-ins, cookies and history are still encrypted with AES-256-GCM, but the key is kept in the same app data folder. **Anyone who can read that folder can decrypt it.** Do not save sign-ins on a shared computer.
+- **Sign in again once after updating.** Data from earlier versions is not imported; the old encrypted files stay on disk.
+
+## Tiếng Việt
+
+- Màn hình chính mới để chọn dịch vụ chat; thêm chat VN 360plus (có BUZZ!) và mở Zalo web trong ứng dụng.
+- Sửa tin nhắn Messenger bị lặp, sai chỗ, gắn nhầm; mặc định tiếng Anh.
+- **Đổi cách lưu:** không còn dùng Keychain/kho khóa hệ điều hành. Khóa giải mã nằm cùng thư mục với dữ liệu, ai đọc được thư mục đó thì giải mã được; đừng lưu đăng nhập trên máy dùng chung. **Cập nhật xong cần đăng nhập lại một lần.**
 
 ## Verification and limits
 
-- 123 core tests, TypeScript checks and renderer/main/preload builds pass. Offline Electron fixtures cover calls, uploads/composer, pagination, search, groups and verified member opening.
-- Real-session checks on macOS cover contact search, older history, group sender/member display, duplicate repair and opening a member's private chat. Automated fixture sends/uploads do not establish delivery to real recipients.
-- File sending and live voice/video calls still need end-to-end checks with real recipients on each supported platform. Group administration, reply/reactions/@mentions and sent/delivered/read indicators are not included.
-- Messenger integration still needs embedded Chromium and an authenticated Messenger session. Internal web APIs are experimental and can change; this is not an independent HTTP Messenger client.
-- [Next implementation plan](https://github.com/saolabs/buzz-messenger/blob/main/docs/ROADMAP.md): in-chat search, clipboard images and persistent drafts first, then image navigation/favorites and research for reply/reactions/mentions.
-
-## Tiếng Việt — thay đổi chính
-
-- Hỗ trợ nhóm, biệt danh người gửi, bảng thành viên/quản trị viên; bấm thành viên mở đúng chat riêng.
-- Gửi tệp/ảnh qua nút đính kèm hoặc kéo thả, có xem trước và chỉ gửi khi bấm Gửi.
-- Sửa tìm liên hệ, tải thêm danh bạ/tin cũ, tin nhóm bị lặp và hiển thị xuống dòng; giữ ảnh và bản sao sửa cache.
-- Hoàn thiện thanh soạn, âm thanh vui, định dạng chữ cục bộ và vị trí cửa sổ sát cạnh phải, căn giữa theo chiều dọc.
-- Kế hoạch tiếp theo đã lưu trong ROADMAP; các mục chưa hoàn thành không nằm trong bản này.
-
-## macOS packaging
-
-- Retains complete ad-hoc signing of the app and nested helpers/frameworks when no Developer ID certificate is configured.
-- Both macOS CI jobs verify signatures and launch the packaged renderer with an isolated profile before uploading installers. Camera/microphone purpose strings and entitlements are included for user-initiated Messenger calls.
-- These preview macOS builds are **ad-hoc signed, not Developer ID signed or notarized**. Gatekeeper may still block downloaded copies. See [Apple's instructions](https://support.apple.com/en-au/102445) and the [Vietnamese installation guide](https://github.com/saolabs/buzz-messenger/blob/main/docs/HUONG-DAN.md#macos-chặn-mở-ứng-dụng).
+- Core tests, type checks and offline Electron fixtures pass. Automated fixtures do not establish delivery to real recipients.
+- macOS builds are **ad-hoc signed, not notarized**; Windows builds are unsigned. See the [install commands on vn360plus.com](https://vn360plus.com/tai-ve).
 
 ## Download
 
@@ -50,7 +37,7 @@ Choose the installer for your computer. Node.js, npm, and source builds are not 
 
 Every filename starts with `buzz-messenger-<version>-`. Checksums are included in `SHA256SUMS.txt`.
 
-On macOS, open the DMG and drag the app to Applications, or unzip the ZIP. On Windows, run the setup file or launch the portable executable. On Linux, make the AppImage executable before opening it, or install the DEB with your package manager. Linux needs an available OS key store for the encrypted vault.
+On macOS, open the DMG and drag the app to Applications, or unzip the ZIP. On Windows, run the setup file or launch the portable executable. On Linux, make the AppImage executable before opening it, or install the DEB with your package manager.
 
 The app is under development. A successful package build does not confirm every Messenger feature on each platform. Windows builds are currently unsigned.
 

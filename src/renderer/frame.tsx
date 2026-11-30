@@ -154,11 +154,11 @@ export function Frame({
     <div className={`frame ${main ? "main-frame" : ""} ${active ? "active" : "inactive"} ${window.ym.platform}`}>
       <Slice src={src} n={2} states={[state]} crop={{ y: 0, h: top }} m={[120, 0, 60, 0]} className="frame-top" style={{ height: top }}>
         <div className="titlebar">
-          {main ? (
+          {main && !title ? (
             <Icon src="theme/Yahoo!_Messenger.png" n={2} states={[state]} w={161} h={17} className="title-logo" />
           ) : (
             <>
-              <span className="title-icon">{icon}</span>
+              {icon && <span className="title-icon">{icon}</span>}
               <span className="title-text">{title}</span>
             </>
           )}
@@ -167,7 +167,7 @@ export function Frame({
         {main && <MenuBar menus={menus} main />}
       </Slice>
       <Slice src={src} n={2} states={[state]} crop={{ y: top, h: stateH - top }} m={[4, 0, 4, bottom]} className="frame-body">
-        {!main && <MenuBar menus={menus} />}
+        {!main && menus.length > 0 && <MenuBar menus={menus} />}
         <div className="frame-content">{children}</div>
       </Slice>
     </div>

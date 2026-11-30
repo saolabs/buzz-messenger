@@ -1,8 +1,9 @@
-import { useContext, useEffect, useRef, useState } from "react";
-import type { ContactView, SessionView, Status } from "../core/types.ts";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import type { ContactView, SessionView, SignIn, Status } from "../core/types.ts";
 import { foldContactName as fold } from "../core/contact-search.ts";
 import { Frame, useZoomItems, type Menu } from "./frame.tsx";
 import { LANGS, useLang, useT, type Lang } from "./i18n.ts";
+import { ProviderIcon } from "./provider-icon.tsx";
 import { Rich, useEmoticons } from "./rich.tsx";
 import { Combo, Icon, mediaUrl, playSound, PUSH_DEFAULT, SkinContext, skinUrl, Slice } from "./skin.tsx";
 
@@ -13,7 +14,7 @@ export const GroupIcon = ({ className = "" }: { className?: string }) => <svg cl
 export function useSession() {
   const [session, setSession] = useState<SessionView | null>(null);
   useEffect(() => {
-    window.ym.session().then(setSession);
+    window.ym.session().then(initial => setSession(current => current ?? initial));
     return window.ym.onSession(setSession);
   }, []);
   return session;
@@ -25,7 +26,14 @@ export function useAvatar(url?: string) {
   return url ?? skinUrl(skin, "images/DefaultFriendIcon.png");
 }
 
-function MePanel({ name, avatar, status, onStatus, onRename }: { name: string; avatar?: string; status: Status; onStatus: (s: Status) => void; onRename: () => void }) {
+export function Avatar({ src, className, size }: { src: string; className?: string; size?: number }) {
+  const fallback = useAvatar();
+  return <img src={src} className={className} width={size} height={size} alt="" referrerPolicy="no-referrer" onError={event => {
+    if (event.currentTarget.src !== fallback) event.currentTarget.src = fallback;
+  }} />;
+}
+
+export function MePanel({ name, avatar, status, onStatus, onRename, onProfile, profilePicker }: { name: string; avatar?: string; status: Status; onStatus: (s: Status) => void; onRename?: () => void; onProfile?: () => void; profilePicker?: ReactNode }) {
   const skin = useContext(SkinContext);
   const picture = useAvatar(avatar);
   const t = useT();
@@ -34,9 +42,9 @@ function MePanel({ name, avatar, status, onStatus, onRename }: { name: string; a
   const [menu, setMenu] = useState(false);
   return (
     // me_bg.png: resizemargin 2,59,160,1 → giữ nguyên 160px hoa văn bên phải
-    <Slice src="FriendList/me_bg.png" m={[2, 0, 160, 0]} className="me-panel">
-      <div className="me-avatar" title={t("me.profile")} onClick={() => window.ym.openProfile()}>
-        <img src={picture} alt="" referrerPolicy="no-referrer" />
+    <Slice src="FriendList/me_bg.png" m={[2, 0, 160, 0]} className={`me-panel${profilePicker ? " me-panel-with-picker" : ""}`}>
+      <div className="me-avatar" title={onProfile ? t("me.profile") : undefined} onClick={onProfile}>
+        <Avatar src={picture} />
         <img className="overlay" src={skinUrl(skin, "FriendList/DisplayImgOverlay.png")} alt="" />
       </div>
       <div className="me-info">
@@ -68,7 +76,7 @@ function MePanel({ name, avatar, status, onStatus, onRename }: { name: string; a
                   {t(s === "offline" ? "status.invisible" : `status.${s}`)}
                 </div>
               ))}
-              <div className="menu-sep" />
+              {onRename && <><div className="menu-sep" />
               <div
                 className="menu-row"
                 onClick={() => {
@@ -78,7 +86,7 @@ function MePanel({ name, avatar, status, onStatus, onRename }: { name: string; a
               >
                 <span className="menu-check" />
                 {t("me.rename")}
-              </div>
+              </div></>}
             </div>
           )}
         </div>
@@ -107,11 +115,12 @@ function MePanel({ name, avatar, status, onStatus, onRename }: { name: string; a
           </Slice>
         </div>
       </div>
+      {profilePicker}
     </Slice>
   );
 }
 
-function Tabs({ tab, onTab }: { tab: "contacts" | "updates"; onTab: (t: "contacts" | "updates") => void }) {
+export function Tabs({ tab, onTab }: { tab: "contacts" | "updates"; onTab: (t: "contacts" | "updates") => void }) {
   // TabLeft/TabRight.png: 8 trạng thái 28px, 0-3 chưa chọn, 4-7 đã chọn (thường/hover/nhấn/tắt)
   const states = (on: boolean) => (on ? [4, 6, 5] : [0, 2, 1]);
   const t = useT();
@@ -147,7 +156,7 @@ function Tabs({ tab, onTab }: { tab: "contacts" | "updates"; onTab: (t: "contact
   );
 }
 
-function SearchBar({ query, onQuery }: { query: string; onQuery: (q: string) => void }) {
+export function SearchBar({ query, onQuery }: { query: string; onQuery: (q: string) => void }) {
   const t = useT();
   return (
     <Slice src="FriendList/SearchBar.png" m={[40, 7, 10, 7]} className="search-area">
@@ -181,7 +190,7 @@ function ContactRow({ c, selected, onSelect, onOpen }: { c: ContactView; selecte
       <Slice src="images/bg_hover.png" m={[2, 2, 2, 2]} className="bg hover" />
       <Slice src="images/bg_selected.png" m={[2, 2, 2, 2]} className="bg selected" />
       {c.kind === "group" ? <GroupIcon className="opi" /> : <Icon src={statusIcon(c.status)} w={10} h={10} className="opi" />}
-      <img className="avatar" src={avatar} alt="" referrerPolicy="no-referrer" />
+      <Avatar className="avatar" src={avatar} />
       <div className="name">{c.name}</div>
       {/* Messenger không có status message như Y!M → dòng thứ hai là tin gần nhất trong inbox. */}
       {c.preview && (
@@ -193,7 +202,7 @@ function ContactRow({ c, selected, onSelect, onOpen }: { c: ContactView; selecte
   );
 }
 
-function ContactList({ contacts, query, loading }: { contacts: ContactView[]; query: string; loading: boolean }) {
+export function ContactList({ contacts, query, loading, onOpen, embedded = false }: { contacts: ContactView[]; query: string; loading: boolean; onOpen?: (id: string) => void; embedded?: boolean }) {
   const skin = useContext(SkinContext);
   const t = useT();
   const [selected, setSelected] = useState<string>();
@@ -209,11 +218,13 @@ function ContactList({ contacts, query, loading }: { contacts: ContactView[]; qu
   const openingBusy = useRef(false);
   const [openError, setOpenError] = useState("");
   const trimmed = query.trim();
+  const localOnly = !!onOpen || embedded;
   useEffect(() => {
+    if (trimmed) setOpen(true);
+    if (localOnly) return;
     let current = true;
     setOpenError("");
     setSearch({ query: trimmed, loading: !!trimmed, contacts: [] });
-    if (trimmed) setOpen(true);
     const timer = trimmed ? setTimeout(() => {
       window.ym.searchContacts(trimmed).then(result => {
         if (current) setSearch({ query: trimmed, loading: false, contacts: result.contacts, error: result.ok ? undefined : result.error ?? t("search.failed") });
@@ -225,8 +236,8 @@ function ContactList({ contacts, query, loading }: { contacts: ContactView[]; qu
       // Cancels the page as soon as a query changes, including Clear/sign-out.
       void window.ym.searchContacts("").catch(() => {});
     };
-  }, [trimmed, retry]);
-  const remote = search.query === trimmed ? search : { loading: !!trimmed, contacts: [] as ContactView[], error: undefined };
+  }, [trimmed, retry, localOnly]);
+  const remote = !localOnly && search.query === trimmed ? search : { loading: !localOnly && !!trimmed, contacts: [] as ContactView[], error: undefined };
   const q = fold(query.trim());
   const local = contacts.filter((c) => fold(c.name).includes(q));
   const remoteNames = new Set(remote.contacts.map(c => c.name.normalize("NFC")));
@@ -234,6 +245,7 @@ function ContactList({ contacts, query, loading }: { contacts: ContactView[]; qu
   const friends = list.filter(c => c.kind !== "group"), groups = list.filter(c => c.kind === "group");
   const row = (c: ContactView) => <ContactRow key={c.id} c={c} selected={selected === c.id} onSelect={() => setSelected(c.id)} onOpen={() => void openContact(c)} />;
   const openContact = async (c: ContactView) => {
+    if (onOpen) { onOpen(c.id); return; }
     if (!c.searchResult) { window.ym.openIm(c.id); return; }
     if (openingBusy.current) return;
     openingBusy.current = true;
@@ -261,7 +273,7 @@ function ContactList({ contacts, query, loading }: { contacts: ContactView[]; qu
     if (el.scrollTop + el.clientHeight >= el.scrollHeight - 40) void loadMore();
   };
   return (
-    <div className="fl-box" onScroll={onScroll}>
+    <div className={embedded ? "fl-inline" : "fl-box"} onScroll={localOnly ? undefined : onScroll}>
       <div className="fl-group" onClick={() => setOpen(!open)}>
         <img src={skinUrl(skin, open ? "expanded.gif" : "collapsed.gif")} alt="" />
         {t("group.friends")} ({friends.filter(c => c.status !== "offline").length}/{friends.length})
@@ -276,7 +288,7 @@ function ContactList({ contacts, query, loading }: { contacts: ContactView[]; qu
       {opening && <div className="fl-empty" role="status">{t("search.opening")}</div>}
       {openError && <div className="fl-empty" role="alert">{openError}</div>}
       {open && !list.length && !remote.loading && !remote.error && <div className="fl-empty">{loading ? t("contacts.loading") : t("search.empty", { q: query })}</div>}
-      {open && !q && !loading && <div className="fl-empty">
+      {!onOpen && open && !q && !loading && <div className="fl-empty">
         <button className="load-more" disabled={more} onClick={() => void loadMore()}>{t(more ? "contacts.loadingMore" : "contacts.loadMore")}</button>
         {moreError && <div role="alert">{moreError}</div>}
         {moreInfo && <div role="status">{moreInfo}</div>}
@@ -286,26 +298,26 @@ function ContactList({ contacts, query, loading }: { contacts: ContactView[]; qu
 }
 
 // "Hoạt động": ai vừa nhắn (theo thứ tự inbox), chưa đọc in đậm.
-function Updates({ contacts }: { contacts: ContactView[] }) {
+export function Updates({ contacts, onOpen = window.ym.openIm, embedded = false }: { contacts: ContactView[]; onOpen?: (id: string) => void; embedded?: boolean }) {
   const emoticons = useEmoticons();
   const t = useT();
   return (
-    <div className="fl-box">
+    <div className={embedded ? "fl-inline" : "fl-box"}>
       {contacts
         .filter((c) => c.preview)
         .slice(0, 30)
         .map((c) => (
-          <UpdateRow key={c.id} c={c}>
+          <UpdateRow key={c.id} c={c} onOpen={() => onOpen(c.id)}>
             <b>{c.name}</b> {t("update.message")}: <Rich text={c.preview!} emoticons={emoticons} />
           </UpdateRow>
         ))}
     </div>
   );
 }
-function UpdateRow({ c, children }: { c: ContactView; children: React.ReactNode }) {
+function UpdateRow({ c, children, onOpen }: { c: ContactView; children: React.ReactNode; onOpen: () => void }) {
   const avatar = useAvatar(c.avatar);
   return (
-    <div className={`update ${c.unread ? "unread" : ""}`} onDoubleClick={() => window.ym.openIm(c.id)}>
+    <div className={`update ${c.unread ? "unread" : ""}`} onDoubleClick={onOpen}>
       <img src={avatar} alt="" referrerPolicy="no-referrer" />
       <div>{children}</div>
     </div>
@@ -313,8 +325,20 @@ function UpdateRow({ c, children }: { c: ContactView; children: React.ReactNode 
 }
 
 // Bố cục theo LoginWnd.xml: ô ID/mật khẩu rộng 150, 3 checkbox, nút Sign In 80×23, link trợ giúp ở đáy.
-// Mật khẩu chỉ đi vào main process: lưu trong vault mã hóa (khi chọn Remember) và tự điền form Facebook.
-function Login({ session, onInvisible, onPin }: { session: SessionView; onInvisible: (v: boolean) => void; onPin: () => void }) {
+// Dùng chung bố cục cũ cho các dịch vụ, giữ việc xử lý thông tin đăng nhập trong main process.
+export function Login({ session, onInvisible, onPin, signIn = window.ym.signIn, cancel = window.ym.cancelSignIn, errorText, savedPassword = false, messenger = false, idHint, afterButton, accountLinks }: {
+  session: Pick<SessionView, "phase" | "username" | "remember" | "autoSignIn" | "status" | "error">;
+  onInvisible: (value: boolean) => void;
+  onPin?: () => void;
+  signIn?: (input: SignIn) => void;
+  cancel?: () => void;
+  errorText?: string;
+  savedPassword?: boolean;
+  messenger?: boolean;
+  idHint?: string;
+  afterButton?: ReactNode;
+  accountLinks?: ReactNode;
+}) {
   const t = useT();
   const lang = useLang();
   const [id, setId] = useState(session.username);
@@ -323,45 +347,51 @@ function Login({ session, onInvisible, onPin }: { session: SessionView; onInvisi
   const [auto, setAuto] = useState(session.autoSignIn);
   const [invisible, setInvisible] = useState(false);
   const [empty, setEmpty] = useState(false);
+  const canUseSaved = savedPassword && !!session.username && id.trim().toLowerCase() === session.username.toLowerCase();
   const connected = session.phase === "signedIn";
   const busy = session.phase === "signingIn" || connected;
   // Các khung của login.swf (scripts/swf_to_svg.py): mặt bạc ngủ → tỉnh → đang kết nối → mặt vàng cười.
   const [awake, setAwake] = useState(false);
   useEffect(() => {
-    if (!busy) return setAwake(false);
+    if (!busy || messenger) return setAwake(false);
     const timer = setTimeout(() => setAwake(true), 400);
     return () => clearTimeout(timer);
-  }, [busy]);
+  }, [busy, messenger]);
   const phase = session.phase === "signedIn" ? "connected" : busy ? (awake ? "connecting" : "awaking") : "asleep";
   const submit = () => {
     if (busy) return;
-    if (!id.trim() || !password) return setEmpty(true);
+    if (!id.trim() || (!password && !canUseSaved)) return setEmpty(true);
     setEmpty(false);
     onInvisible(invisible);
-    window.ym.signIn({ username: id.trim(), password, remember, autoSignIn: auto });
+    signIn({ username: id.trim(), password, remember, autoSignIn: auto && remember });
   };
   const enter = (e: React.KeyboardEvent) => e.key === "Enter" && submit();
   const message = connected ? t("login.connected") : empty
     ? t("login.empty")
-    : session.error
+    : errorText || (session.error
       ? t(`login.error.${session.error as "rejected" | "timeout" | "vault"}`)
       : session.status === "verify"
         ? t("login.verify")
         : busy
           ? t("login.connecting")
-          : "";
+          : "");
   return (
-    <div className="login">
+    <div className={messenger ? "login messenger-login" : "login"}>
       <div className="login-main">
-      <img src={mediaUrl(`login/${phase}.svg`)} alt={connected ? t("login.connected") : "Buzz! Messenger"} className="login-logo" />
+      {messenger ? (
+        <div className="messenger-login-heading">
+          <ProviderIcon provider="messenger" />
+          <h1>{t("login.messengerTitle")}</h1>
+        </div>
+      ) : <img src={mediaUrl(`login/${phase}.svg`)} alt={connected ? t("login.connected") : "Buzz! Messenger"} className="login-logo" />}
       <fieldset className="login-form" disabled={busy}>
         <label>
-          {t("login.id")}
-          <input autoFocus value={id} placeholder={t("login.idHint")} onChange={(e) => setId(e.target.value)} onKeyDown={enter} />
+          {t(messenger ? "login.messengerId" : "login.id")}
+          <input autoFocus value={id} placeholder={messenger ? undefined : idHint ?? t("login.idHint")} onChange={(e) => setId(e.target.value)} onKeyDown={enter} />
         </label>
         <label>
           {t("login.password")}
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={enter} />
+          <input type="password" value={password} placeholder={canUseSaved ? "••••••••" : undefined} onChange={(e) => setPassword(e.target.value)} onKeyDown={enter} />
         </label>
         <div className="login-checks">
           <label>
@@ -374,12 +404,14 @@ function Login({ session, onInvisible, onPin }: { session: SessionView; onInvisi
             <input type="checkbox" checked={invisible} onChange={(e) => setInvisible(e.target.checked)} /> {t("login.invisible")}
           </label>
         </div>
-        <div className={`login-error ${!connected && (empty || session.error) ? "" : "info"}`} role={connected ? "status" : undefined}>{message}</div>
+        <div className={`login-error ${!connected && (empty || session.error || errorText) ? "" : "info"}`} role={connected || messenger ? "status" : undefined}>{message}</div>
         {/* Như Y!M: đang đăng nhập thì nút thành "Hủy". Nút là <div> nên vẫn bấm được khi fieldset bị khóa. */}
         {connected ? (
           <div className="login-btn" aria-hidden="true" />
+        ) : messenger ? (
+          <button type="button" className="login-btn messenger-login-submit" onClick={submit}>{t("login.signIn")}</button>
         ) : busy ? (
-          <Slice src="theme/pushbuttons.png" n={6} states={[0, 1, 2]} m={[4, 4, 4, 11]} className="btn pushbutton login-btn" onClick={() => window.ym.cancelSignIn()}>
+          <Slice src="theme/pushbuttons.png" n={6} states={[0, 1, 2]} m={[4, 4, 4, 11]} className="btn pushbutton login-btn" onClick={cancel}>
             {t("login.cancel")}
           </Slice>
         ) : (
@@ -387,17 +419,19 @@ function Login({ session, onInvisible, onPin }: { session: SessionView; onInvisi
             {t("login.signIn")}
           </Slice>
         )}
-        {session.status === "verify" && (
-          <>
-            <span className="login-link" onClick={() => window.ym.showMessenger()}>
-              {t("login.openMessenger")}
-            </span>
-            <span className="login-link" onClick={onPin}>
-              {t("menu.pin")}
-            </span>
-          </>
-        )}
       </fieldset>
+      {messenger && busy && !connected && <button type="button" className="login-btn messenger-login-cancel" onClick={cancel}>{t("login.cancel")}</button>}
+      {afterButton}
+      {session.status === "verify" && (
+        <>
+          <span className="login-link" onClick={() => window.ym.showMessenger()}>
+            {t("login.openMessenger")}
+          </span>
+          <span className="login-link" onClick={onPin}>
+            {t("menu.pin")}
+          </span>
+        </>
+      )}
       {/* ngoài fieldset: vẫn đổi được ngôn ngữ khi form bị khóa lúc đang đăng nhập */}
       <label className="login-lang">
         {t("login.language")}
@@ -405,8 +439,10 @@ function Login({ session, onInvisible, onPin }: { session: SessionView; onInvisi
       </label>
       </div>
       <div className="login-links">
-        <span title={t("notYet")}>{t("login.signUp")}</span>
-        <span title={t("notYet")}>{t("login.forgot")}</span>
+        {accountLinks ?? <>
+          <span title={t("notYet")}>{t("login.signUp")}</span>
+          <span title={t("notYet")}>{t("login.forgot")}</span>
+        </>}
       </div>
     </div>
   );
@@ -497,7 +533,7 @@ function NameDialog({ session, onClose }: { session: SessionView; onClose: () =>
   );
 }
 
-function SkinPicker({ skins, onClose }: { skins: string[]; onClose: () => void }) {
+export function SkinPicker({ skins, onClose }: { skins: string[]; onClose: () => void }) {
   const current = useContext(SkinContext);
   return (
     <div className="skin-picker" onMouseLeave={onClose}>
@@ -510,7 +546,7 @@ function SkinPicker({ skins, onClose }: { skins: string[]; onClose: () => void }
   );
 }
 
-function useContacts(signedIn: boolean) {
+export function useContacts(signedIn: boolean) {
   const [contacts, setContacts] = useState<ContactView[] | null>(null);
   useEffect(() => {
     if (!signedIn) return setContacts(null);
@@ -520,7 +556,7 @@ function useContacts(signedIn: boolean) {
   return contacts;
 }
 
-export function BuddyWindow({ skins }: { skins: string[] }) {
+export function MessengerWindow({ skins }: { skins: string[] }) {
   const session = useSession();
   const connected = session?.phase === "signedIn";
   const username = session?.username;
@@ -576,12 +612,14 @@ export function BuddyWindow({ skins }: { skins: string[] }) {
     { label: t("menu.help"), items: [{ label: t("menu.about"), onClick: () => window.ym.showAbout() }] },
   ];
   return (
-    <Frame main menus={menus} onSkinButton={() => setPicker(!picker)}>
-      {!session ? null : !signedIn ? (
-        <Login session={session} onInvisible={(v) => (invisible.current = v)} onPin={() => setPinDialog(true)} />
+    <Frame main title="Messenger" icon={<ProviderIcon provider="messenger" />} menus={menus} onSkinButton={() => setPicker(!picker)}>
+      {!session ? (
+        <div className="login" role="status">{t("providers.loading", { service: "Messenger" })}</div>
+      ) : !signedIn ? (
+        <Login messenger session={session} onInvisible={(v) => (invisible.current = v)} onPin={() => setPinDialog(true)} />
       ) : (
         <>
-          <MePanel name={session.displayName ?? session.username} avatar={session.avatar} status={status} onStatus={setStatus} onRename={() => setNameDialog(true)} />
+          <MePanel name={session.displayName ?? session.username} avatar={session.avatar} status={status} onStatus={setStatus} onRename={() => setNameDialog(true)} onProfile={() => window.ym.openProfile()} />
           <Tabs tab={tab} onTab={setTab} />
           {tab === "contacts" && <SearchBar query={query} onQuery={setQuery} />}
           {tab === "contacts" ? <ContactList contacts={contacts ?? []} query={query} loading={!contacts} /> : <Updates contacts={contacts ?? []} />}

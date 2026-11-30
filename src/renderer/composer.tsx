@@ -18,7 +18,8 @@ function savedFont() {
   catch { return defaultFont; }
 }
 
-export function Composer({ contactId, disabled, onSend }: { contactId?: string; disabled: boolean; onSend: (text: string) => void }) {
+// textOnly: máy chủ chỉ nhận chữ (VN360Plus) — ẩn audible và gửi tệp. onSend trả false thì giữ chữ để gửi lại.
+export function Composer({ contactId, disabled, onSend, textOnly = false, maxLength = 5000 }: { contactId?: string; disabled: boolean; onSend: (text: string) => void | Promise<boolean>; textOnly?: boolean; maxLength?: number }) {
   const t = useT(), emoticons = useEmoticons();
   const [draft, setDraft] = useState("");
   const [panel, setPanel] = useState<"emoji" | "audibles" | "format">();
@@ -49,7 +50,7 @@ export function Composer({ contactId, disabled, onSend }: { contactId?: string; 
     window.ym.discardFiles([id]); setFiles(f => f.filter(x => x.id !== id));
   };
   const add = async (incoming: File[]) => {
-    if (!contactId || disabled || staging.current || sending.current || !incoming.length) return;
+    if (textOnly || !contactId || disabled || staging.current || sending.current || !incoming.length) return;
     staging.current = true; setBusy(true); setError("");
     try {
       validateUploadSizes([...queue.current, ...incoming]);
@@ -78,7 +79,14 @@ export function Composer({ contactId, disabled, onSend }: { contactId?: string; 
     if (!contactId || disabled || busy || sending.current) return;
     const text = draft.trim(), selected = queue.current;
     if (!text && !selected.length) return;
-    if (!selected.length) { onSend(text); setDraft(""); return; }
+    if (!selected.length) {
+      const result = onSend(text);
+      if (!result) { setDraft(""); return; }
+      sending.current = true; setBusy(true);
+      try { if (await result && alive.current) setDraft(""); }
+      finally { sending.current = false; if (alive.current) { setBusy(false); requestAnimationFrame(() => input.current?.focus()); } }
+      return;
+    }
     sending.current = true; setBusy(true); setError("");
     try {
       const result = await window.ym.sendFiles(contactId, selected.map(f => f.id), text);
@@ -106,10 +114,10 @@ export function Composer({ contactId, disabled, onSend }: { contactId?: string; 
     onDrop={e => { e.preventDefault(); dragDepth.current = 0; setDrag(false); void add([...e.dataTransfer.files]); }}>
     <div className="im-imtoolbar">
       <Tool icon="IMWindow/im_tb_emoticon.png" w={25} title={t("im.emoticons")} active={panel === "emoji"} disabled={unavailable} onClick={() => toggle("emoji")} />
-      <Tool icon="IMWindow/im_tb_audibles.png" w={20} title={t("im.audibles")} active={panel === "audibles"} disabled={unavailable} onClick={() => toggle("audibles")} />
+      {!textOnly && <Tool icon="IMWindow/im_tb_audibles.png" w={20} title={t("im.audibles")} active={panel === "audibles"} disabled={unavailable} onClick={() => toggle("audibles")} />}
       <Tool icon="IMWindow/im_tb_format.png" w={13} title={t("im.format")} active={panel === "format"} disabled={unavailable} onClick={() => toggle("format")} />
-      <Tool icon="IMWindow/im_tb_buzz.png" w={18} title={t("im.buzz")} disabled={unavailable} onClick={() => onSend("BUZZ!!!")} />
-      <Tool icon="images/SendFile.png" w={17} title={t("im.sendFile")} hint={`${t("im.sendFile")} · ${t("im.fileHint")}`} disabled={unavailable} onClick={() => picker.current?.click()} />
+      <Tool icon="IMWindow/im_tb_buzz.png" w={18} title={t("im.buzz")} disabled={unavailable} onClick={() => void onSend("BUZZ!!!")} />
+      {!textOnly && <Tool icon="images/SendFile.png" w={17} title={t("im.sendFile")} hint={`${t("im.sendFile")} · ${t("im.fileHint")}`} disabled={unavailable} onClick={() => picker.current?.click()} />}
       <input ref={picker} className="file-picker" type="file" multiple tabIndex={-1} aria-label={t("im.sendFile")} onChange={e => { void add([...e.target.files ?? []]); e.target.value = ""; }} />
       {panel === "emoji" && <div className="emo-picker" role="dialog" aria-label={t("im.emoticons")}>
         {emoticons.map(e => <button key={e.id} title={`${e.title} ${e.codes[0]}`} onClick={() => insert(e.codes[0])}><img src={mediaUrl(e.file)} alt={e.codes[0]} /></button>)}
@@ -133,12 +141,12 @@ export function Composer({ contactId, disabled, onSend }: { contactId?: string; 
     {error && <div className="composer-error" role="alert">{error}</div>}
     <div className="im-bevel" />
     <div className="im-input">
-      <textarea ref={input} value={draft} style={style} maxLength={5000} disabled={unavailable} aria-label={t("im.messageInput")} placeholder={drag ? t("im.dropFiles") : undefined}
+      <textarea ref={input} value={draft} style={style} maxLength={maxLength} disabled={unavailable} aria-label={t("im.messageInput")} placeholder={drag && !textOnly ? t("im.dropFiles") : undefined}
         onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === "Escape") setPanel(undefined); if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
       <button type="button" className="hot send-button" disabled={unavailable || (!draft.trim() && !files.length)} onClick={() => void send()}>
         <Slice src="theme/pushbuttons.png" n={6} states={PUSH_DEFAULT} m={[4, 4, 4, 11]} className="pushbutton send">{t(busy ? "im.sendingFiles" : "im.send")}</Slice>
       </button>
     </div>
-    {drag && <div className="drop-hint" role="status">{t("im.dropFiles")}</div>}
+    {drag && !textOnly && <div className="drop-hint" role="status">{t("im.dropFiles")}</div>}
   </div>;
 }

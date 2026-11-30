@@ -6,6 +6,7 @@ import { Composer } from "./composer.tsx";
 import { GroupMembers } from "./group-members.tsx";
 import { Frame, useZoomItems, type Menu } from "./frame.tsx";
 import { useLang, useT } from "./i18n.ts";
+import { ProviderIcon } from "./provider-icon.tsx";
 import { Rich, useEmoticons } from "./rich.tsx";
 import { Icon, playSound, SkinContext, skinUrl, Slice } from "./skin.tsx";
 
@@ -20,7 +21,7 @@ const isSystemText = (text: string) => /\$PARTICIPANT_FIRST_NAME\(\d+\)|tin nh�
 const time = (at: number, lang: string) => new Date(at).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" });
 
 // Nút toolbar lớn: sprite 8 trạng thái có frame 1 = nhấn, 2 = hover; nền thường ẩn.
-function ToolbarButton({ icon, w, h, label, onClick, disabled = false }: { icon: string; w: number; h: number; label: string; onClick?: () => void; disabled?: boolean }) {
+export function ToolbarButton({ icon, w, h, label, onClick, disabled = false }: { icon: string; w: number; h: number; label: string; onClick?: () => void; disabled?: boolean }) {
   const t = useT();
   return (
     <Slice src="images/btn-single-toolbar.png" n={8} states={[-1, 2, 1]} m={[2, 11, 2, 9]} className="btn hot tb-btn"
@@ -419,7 +420,7 @@ export function ImWindow() {
     <div className={shaking ? "shake" : ""} style={{ height: "100%" }}>
       <Frame
         title={contact ? `${contact.name} (${contact.kind === "group" ? t("group.chat") : t(`status.${contact.status}`)})` : "Buzz! Messenger"}
-        icon={contact && (contact.kind === "group" ? <GroupIcon /> : <Icon src={statusIcon(contact.status)} w={10} h={10} style={{ margin: "auto" }} />)}
+        icon={<ProviderIcon provider="messenger" announce />}
         menus={menus}
       >
         {tabs.length > 1 && (

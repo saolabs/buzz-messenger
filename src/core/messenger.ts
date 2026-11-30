@@ -79,6 +79,7 @@ export type NativeOptions = {
   threadId?: string;
   recipient?: string;
   scrollTop?: number;
+  inboxCursor?: string;
   latest?: string | null;
   contextBound?: boolean;
   text?: string;
@@ -199,6 +200,7 @@ export function messengerDOM(
   // Observer is a hint to prioritize polling; it never authorizes a reply or invents a timestamp.
   const w = window as unknown as {
     __masterChatDOM?: { revision: number; observer: MutationObserver };
+    __buzzInbox?: { grid: Element; revision: number; observer: MutationObserver };
   };
   if (!w.__masterChatDOM) {
     const state = {
@@ -248,6 +250,24 @@ export function messengerDOM(
       throw new Error(
         "Chưa đọc được danh sách chat. Kiểm tra đăng nhập/PIN hoặc giao diện Messenger.",
       );
+    let cursor: string | undefined;
+    if (action === "inbox") {
+      if (w.__buzzInbox?.grid !== grid) {
+        const previous = w.__buzzInbox;
+        previous?.observer.disconnect();
+        const state = { grid, revision: (previous?.revision ?? 0) + 1, observer: new MutationObserver(() => state.revision++) };
+        state.observer.observe(grid, {
+          subtree: true,
+          childList: true,
+          characterData: true,
+          attributes: true,
+          attributeFilter: ["aria-label", "class", "style", "href", "src", "title"],
+        });
+        w.__buzzInbox = state;
+      }
+      cursor = `${performance.timeOrigin}:${w.__buzzInbox.revision}`;
+      if (cursor === options.inboxCursor) return null;
+    }
     const scroll =
       scrollParent(grid.querySelector('a[href*="/messages/"]')) ??
       scrollParent(grid) ??
@@ -351,6 +371,7 @@ export function messengerDOM(
     return {
       threads: [...map.values()],
       revision: w.__masterChatDOM.revision,
+      cursor,
       nextOffset: scroll?.scrollTop ?? 0,
       more: Boolean(
         scroll &&

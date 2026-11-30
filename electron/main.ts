@@ -1,13 +1,17 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, protocol, safeStorage, screen, shell } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, protocol, screen, shell } from "electron";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { TEXT_SIZES, ZOOMS, type ContactView, type ConversationView, type SessionView, type SignIn } from "../src/core/types.ts";
+import { TEXT_SIZES, ZOOMS, type ContactView, type ConversationView, type SessionView, type SignIn, type WebChatInbox } from "../src/core/types.ts";
 import { MessengerService } from "./messenger-service.ts";
 import { Vault } from "./vault.ts";
 import { runStartupSmoke } from "./startup-smoke.ts";
 import { Uploads } from "./uploads.ts";
 import { AUDIBLES } from "../src/core/uploads.ts";
 import { showAboutWindow } from "./about.ts";
+import { CHAT_PROVIDER_IDS, CHAT_PROVIDERS, isWebChatProvider, type WebChatBounds, type WebChatProvider } from "../src/core/chat-providers.ts";
+import { WebChatWindow } from "./web-chat-window.ts";
+import { Vn360Plus, vn360plusOrigin } from "./vn360plus.ts";
+import type { VnCredentials, VnCursor, VnSend, VnSession } from "../src/core/vn360plus.ts";
 
 // Smoke runs use an isolated profile and never start the Messenger service.
 const smokeTest = process.argv.includes("--smoke-test");
@@ -25,8 +29,9 @@ const SKINS = join(ROOT, "skins");
 // → Default đọc Purple trước rồi mới tới ảnh nền.
 const chainOf = (skin: string) => (skin === "Default" ? ["Purple", "Default"] : [skin, "Default", "Purple"]);
 const SETTINGS = join(app.getPath("userData"), "settings.json");
+const SECURE_DIRECTORY = join(app.getPath("userData"), "secure");
 
-type Settings = { skin: string; lang: string; zoom: number; textSize: number; tabbed: boolean };
+type Settings = { skin: string; lang: string; zoom: number; textSize: number; tabbed: boolean; webChatSessions?: WebChatProvider[] };
 // zoom: Y!M gốc thiết kế cho màn hình 96dpi (chữ 11px) — nhỏ so với app hiện nay, nên mặc định phóng 125%.
 // Hệ số này nhân thêm vào scale của hệ điều hành (Electron đã tự xử lý 125–200% của Win/Mac).
 const DEFAULTS: Settings = { skin: "Purple", lang: "en", zoom: 1.25, textSize: 0.92, tabbed: false };
@@ -83,8 +88,13 @@ function load(win: BrowserWindow, view: string) {
   else win.loadFile(join(__dirname, "../renderer/index.html"), { hash: view });
 }
 
-// Kích thước gốc của Y!M (px ở zoom 100%): rộng, cao, rộng tối thiểu, cao tối thiểu.
-const BASE_SIZE = { buddy: [300, 640, 230, 400], im: [540, 500, 380, 330] } as const;
+// Kích thước cửa sổ ở zoom 100%: rộng, cao, rộng tối thiểu, cao tối thiểu.
+const BASE_SIZE = {
+  buddy: [300, 640, 230, 400],
+  messenger: [400, 540, 300, 440],
+  im: [540, 500, 380, 330],
+  webChat: [1080, 690, 720, 490],
+} as const;
 type View = keyof typeof BASE_SIZE;
 const views = new Map<BrowserWindow, View>();
 
@@ -97,7 +107,7 @@ function scaledSize(view: View, zoom: number) {
 // Icon "B!" (scripts/brand_logo.py + render-icon.mjs); bản đóng gói electron-builder tự gắn icon riêng từng hệ điều hành.
 const ICON = join(ROOT, "icon.png");
 
-function createWindow(view: View, inactive = false) {
+function createWindow(view: View, inactive = false, route: string = view, showOnReady = true) {
   const size = scaledSize(view, settings.zoom);
   const area = screen.getPrimaryDisplay().workArea;
   const win = new BrowserWindow({
@@ -111,8 +121,8 @@ function createWindow(view: View, inactive = false) {
   });
   views.set(win, view);
   win.on("closed", () => views.delete(win));
-  win.once("ready-to-show", () => (inactive ? win.showInactive() : win.show()));
-  load(win, view);
+  if (showOnReady) win.once("ready-to-show", () => (inactive ? win.showInactive() : win.show()));
+  load(win, route);
   return win;
 }
 
@@ -131,6 +141,110 @@ function applyZoom(from: number, to: number) {
 }
 
 let buddyWin: BrowserWindow | null = null;
+let messengerWin: BrowserWindow | null = null;
+let messengerStartup: Promise<void> | undefined;
+let restoringProviders = !smokeTest;
+const webChats = new Map<WebChatProvider, WebChatWindow>();
+const connectedWebChats = new Map<WebChatProvider, WebChatInbox>();
+const vnChats = new Map<string, BrowserWindow>();
+
+function showHome() {
+  if (!buddyWin || buddyWin.isDestroyed()) return;
+  if (buddyWin.isMinimized()) buddyWin.restore();
+  buddyWin.show();
+  buddyWin.focus();
+}
+
+function openMessengerWindow() {
+  if (messengerWin && !messengerWin.isDestroyed()) {
+    if (messengerWin.isMinimized()) messengerWin.restore();
+    messengerWin.show();
+    messengerWin.focus();
+    return;
+  }
+  const win = createWindow("messenger");
+  messengerWin = win;
+  win.setTitle("Messenger");
+  win.once("closed", () => {
+    messengerWin = null;
+    if (service?.sessionView().phase === "signingIn") void service.cancelSignIn().catch(() => undefined);
+  });
+  win.once("ready-to-show", () => setImmediate(() => {
+    if (!buddyWin || buddyWin.isDestroyed() || win.isDestroyed()) return;
+    void startMessenger(buddyWin);
+  }));
+}
+
+function openVnChat(username: string) {
+  const existing = vnChats.get(username);
+  if (existing && !existing.isDestroyed()) {
+    if (existing.isMinimized()) existing.restore();
+    existing.show();
+    existing.focus();
+    return;
+  }
+  const win = createWindow("im", false, `vnChat/${encodeURIComponent(username)}`);
+  win.setTitle("VN360Plus");
+  vnChats.set(username, win);
+  win.once("closed", () => { if (vnChats.get(username) === win) vnChats.delete(username); });
+}
+
+function openWebChat(provider: WebChatProvider, show = true, checked?: () => void) {
+  const existing = webChats.get(provider);
+  if (existing && !existing.window.isDestroyed()) {
+    if (show) {
+      if (existing.window.isMinimized()) existing.window.restore();
+      existing.window.show();
+      existing.window.focus();
+    }
+    checked?.();
+    return;
+  }
+  const win = createWindow("webChat", false, `webChat/${provider}`, show);
+  const chat = new WebChatWindow(win, provider, (connected, completedSignIn, inbox) => {
+    const changed = connected !== connectedWebChats.has(provider);
+    if (connected) connectedWebChats.set(provider, inbox ?? connectedWebChats.get(provider) ?? { contacts: [] });
+    else connectedWebChats.delete(provider);
+    if ((changed || inbox) && buddyWin && !buddyWin.isDestroyed()) {
+      buddyWin.webContents.send("web-chat:connections", Object.fromEntries(connectedWebChats));
+    }
+    const saved = Array.isArray(settings.webChatSessions) ? settings.webChatSessions.filter(isWebChatProvider) : [];
+    if (connected !== saved.includes(provider)) {
+      settings.webChatSessions = connected ? [...saved, provider] : saved.filter(id => id !== provider);
+      try { writeFileSync(SETTINGS, JSON.stringify(settings)); } catch { /* The active session remains usable without preferences. */ }
+    }
+    checked?.();
+    if (connected && win.isVisible() && (completedSignIn || changed)) {
+      win.hide();
+      showHome();
+    }
+  });
+  webChats.set(provider, chat);
+  win.once("closed", () => {
+    webChats.delete(provider);
+    checked?.();
+  });
+}
+
+async function restoreWebChats(host: BrowserWindow) {
+  const saved = settings.webChatSessions;
+  const candidates = Array.isArray(saved)
+    ? saved.filter(isWebChatProvider)
+    : CHAT_PROVIDER_IDS.filter(isWebChatProvider);
+  await Promise.allSettled(candidates.map(async provider => {
+    if (!Array.isArray(saved)) {
+      const url = CHAT_PROVIDERS[provider].web.url;
+      const cookies = await WebChatWindow.profile(provider).cookies.get({ url });
+      if (!cookies.length) return;
+    }
+    if (!host.isDestroyed()) await new Promise<void>(checked => openWebChat(provider, false, checked));
+  }));
+}
+
+function embeddedChatFor(event: Electron.IpcMainEvent) {
+  if (event.senderFrame !== event.sender.mainFrame) return;
+  return [...webChats.values()].find(chat => !chat.window.isDestroyed() && chat.window.webContents === event.sender);
+}
 // Cửa sổ chat: mặc định mỗi người một cửa sổ riêng (imWindows); bật "tabbed" thì gom vào tabWin.
 // Người đã tách ra cửa sổ riêng thì luôn mở ở cửa sổ đó, kể cả khi đang ở chế độ tab.
 const imWindows = new Map<string, BrowserWindow>();
@@ -236,20 +350,46 @@ ipcMain.on("app:about", (e) => {
 });
 ipcMain.on("im:open", (_e, contactId: string) => openIm(contactId));
 ipcMain.on("im:detach", (_e, contactId: string) => openIm(contactId, true));
+ipcMain.handle("providers:restoring", e => isHomeSender(e) && restoringProviders);
+ipcMain.on("provider:open", (e, provider: unknown) => {
+  if (!isHomeSender(e)) return;
+  if (provider === "messenger") openMessengerWindow();
+  else if (isWebChatProvider(provider)) openWebChat(provider);
+});
+ipcMain.on("web-chat:layout", (e, bounds: WebChatBounds | null) => {
+  const chat = embeddedChatFor(e);
+  if (chat && bounds && [bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)) chat.layout(bounds);
+});
+ipcMain.on("web-chat:retry", (e) => embeddedChatFor(e)?.load());
+ipcMain.on("web-chat:browser", (e) => embeddedChatFor(e)?.openInBrowser());
+ipcMain.handle("web-chat:connections", (e) => isHomeSender(e) ? Object.fromEntries(connectedWebChats) : {});
+ipcMain.on("web-chat:open-contact", (e, provider: unknown, id: unknown) => {
+  if (!isHomeSender(e) || !isWebChatProvider(provider) || typeof id !== "string" ||
+      !connectedWebChats.get(provider)?.contacts.some(contact => contact.id === id)) return;
+  openWebChat(provider);
+  webChats.get(provider)?.openContact(id);
+});
 
 // ---- Messenger thật ----
 let service: MessengerService | null = null;
-let vaultError: string | undefined;
+let vaultOpening: Promise<Vault> | undefined;
+let messengerStorageError = false;
+let vn: Vn360Plus | undefined;
+let vnStarting: Promise<Vn360Plus | undefined> | undefined;
+let vnSignInRequest = 0;
+let vnStartupState: VnSession = { phase: "loading" };
 const broadcast = (channel: string, ...args: unknown[]) => {
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(channel, ...args);
 };
-const signedOut: SessionView = { phase: "signedOut", username: "", remember: false, autoSignIn: false, hasPin: false, autoPin: false };
-ipcMain.handle("ym:session", () => service?.sessionView() ?? { ...signedOut, error: vaultError ? "vault" : undefined });
-ipcMain.on("ym:signIn", (_e, input: SignIn) => {
-  if (typeof input?.username === "string" && typeof input.password === "string") { uploads.clear(); void service?.signIn(input); }
+const messengerStorageFailure: SessionView = {
+  phase: "signedOut", username: "", remember: false, autoSignIn: false, hasPin: false, autoPin: false, error: "vault",
+};
+ipcMain.handle("ym:session", () => service?.sessionView() ?? (messengerStorageError ? messengerStorageFailure : null));
+ipcMain.on("ym:signIn", (e, input: SignIn) => {
+  if (isMessengerSender(e) && typeof input?.username === "string" && typeof input.password === "string") { uploads.clear(); void service?.signIn(input); }
 });
-ipcMain.on("ym:signOut", () => { uploads.clear(); void service?.signOut(); });
-ipcMain.on("ym:cancelSignIn", () => { uploads.clear(); void service?.cancelSignIn(); });
+ipcMain.on("ym:signOut", (e) => { if (isMessengerSender(e)) { uploads.clear(); void service?.signOut(); } });
+ipcMain.on("ym:cancelSignIn", (e) => { if (isMessengerSender(e)) { uploads.clear(); void service?.cancelSignIn(); } });
 ipcMain.on("ym:setDisplayName", (_e, name: string) => typeof name === "string" && void service?.setDisplayName(name));
 ipcMain.on("ym:showMessenger", () => service?.showMessenger());
 ipcMain.on("ym:openInMessenger", (_e, id: string) => typeof id === "string" && service?.openInMessenger(id));
@@ -276,16 +416,72 @@ ipcMain.handle("ym:openGroupMember", async (e, id: unknown, memberId: unknown) =
   openIm(result.id);
   return { ok: true };
 });
-const buddySender = (e: Electron.IpcMainInvokeEvent) => {
-  const win = BrowserWindow.fromWebContents(e.sender);
-  return !!win && views.get(win) === "buddy" && e.senderFrame === e.sender.mainFrame;
-};
+type IpcSender = Electron.IpcMainEvent | Electron.IpcMainInvokeEvent;
+function isHomeSender(e: IpcSender) {
+  return e.senderFrame === e.sender.mainFrame && buddyWin?.webContents === e.sender;
+}
+function isMessengerSender(e: IpcSender) {
+  return e.senderFrame === e.sender.mainFrame && messengerWin?.webContents === e.sender;
+}
+function vnChatFriend(e: IpcSender) {
+  if (e.senderFrame === e.sender.mainFrame) {
+    for (const [username, win] of vnChats)
+      if (!win.isDestroyed() && win.webContents === e.sender) return username;
+  }
+  throw new Error("Hội thoại VN360Plus không hợp lệ.");
+}
+const validMessageId = (id: unknown): id is number => typeof id === "number" && Number.isSafeInteger(id) && id > 0;
+ipcMain.handle("vn:session", () => vn?.session() ?? vnStartupState);
+ipcMain.handle("vn:signIn", async (e, input: VnCredentials | undefined) => {
+  if (!isHomeSender(e) || typeof input?.login !== "string" || !input.login.trim() || input.login.length > 200 ||
+      typeof input.password !== "string" || input.password.length > 255) return;
+  const request = ++vnSignInRequest;
+  const service = await startVn360Plus();
+  if (request === vnSignInRequest && !e.sender.isDestroyed()) {
+    await service?.signIn({ login: input.login, password: input.password, remember: input.remember === true, autoSignIn: input.autoSignIn === true });
+  }
+});
+ipcMain.on("vn:cancelSignIn", (e) => {
+  if (!isHomeSender(e)) return;
+  vnSignInRequest++;
+  vn?.cancelSignIn();
+});
+ipcMain.on("vn:register", (e) => {
+  if (!isHomeSender(e)) return;
+  try {
+    const origin = vn360plusOrigin(app.isPackaged, process.env.BUZZ_VN360PLUS_ORIGIN);
+    void shell.openExternal(new URL("/dang-ky", origin).href).catch(() => undefined);
+  } catch {
+    // An invalid development origin must never open an external URL.
+  }
+});
+ipcMain.handle("vn:signOut", async (e) => { if (isHomeSender(e)) await vn?.signOut(); });
+ipcMain.on("vn:openChat", (e, input: unknown) => {
+  if (isHomeSender(e) && typeof input === "string" && vn?.hasFriend(input)) openVnChat(input);
+});
+ipcMain.handle("vn:messages", (e, cursor: VnCursor | null) => {
+  const username = vnChatFriend(e);
+  if (!vn || (cursor?.before !== undefined && !validMessageId(cursor.before)) ||
+      (cursor?.after !== undefined && !validMessageId(cursor.after))) throw new Error("Không tải được lịch sử VN360Plus.");
+  return vn.messages(username, { before: cursor?.before, after: cursor?.after });
+});
+ipcMain.handle("vn:send", (e, input: VnSend | undefined) => {
+  const username = vnChatFriend(e);
+  if (!vn || (input?.type !== "text" && input?.type !== "buzz") || typeof input.body !== "string" ||
+      input.body.length > 2000 || (input.type === "text" && !input.body.trim()) ||
+      typeof input.client_id !== "string" || !/^[a-zA-Z0-9-]{1,64}$/.test(input.client_id)) throw new Error("Tin nhắn VN360Plus không hợp lệ.");
+  return vn.send(username, { type: input.type, body: input.body, client_id: input.client_id });
+});
+ipcMain.handle("vn:read", async (e, upTo: unknown) => {
+  const username = vnChatFriend(e);
+  if (vn && validMessageId(upTo)) await vn.markRead(username, upTo);
+});
 ipcMain.handle("ym:searchContacts", (e, query: unknown) => {
-  if (!buddySender(e) || typeof query !== "string" || query.length > 100) return { ok: false, contacts: [], error: "Tên tìm kiếm không hợp lệ (tối đa 100 ký tự)." };
+  if ((!isMessengerSender(e) && !isHomeSender(e)) || typeof query !== "string" || query.length > 100) return { ok: false, contacts: [], error: "Tên tìm kiếm không hợp lệ (tối đa 100 ký tự)." };
   return service?.searchContacts(query) ?? { ok: false, contacts: [], error: "Messenger chưa sẵn sàng." };
 });
 ipcMain.handle("ym:openSearchContact", async (e, id: unknown) => {
-  if (!buddySender(e) || typeof id !== "string" || !service) return { ok: false, error: "Liên hệ không hợp lệ." };
+  if ((!isMessengerSender(e) && !isHomeSender(e)) || typeof id !== "string" || !service) return { ok: false, error: "Liên hệ không hợp lệ." };
   const result = await service.openSearchContact(id);
   if (!result.id) return { ok: false, error: result.error };
   openIm(result.id);
@@ -350,24 +546,79 @@ ipcMain.handle("ym:sendFiles", async (e, id: string, ids: string[], text: string
 app.on("web-contents-created", (_e, wc) => wc.once("destroyed", () => uploads.discard(wc.id)));
 app.on("before-quit", () => uploads.clear());
 
-async function startService(host: BrowserWindow) {
-  const vault = new Vault(join(app.getPath("userData"), "secure"), safeStorage);
+function openVault() {
+  return vaultOpening ??= Vault.open(SECURE_DIRECTORY).catch(error => {
+    vaultOpening = undefined;
+    throw error;
+  });
+}
+
+function publishVnState(state: VnSession) {
+  broadcast("vn:session", state);
+  if (state.phase === "signedOut")
+    for (const win of vnChats.values()) if (!win.isDestroyed()) win.close();
+}
+
+function startVn360Plus(): Promise<Vn360Plus | undefined> {
+  if (vnStarting) return vnStarting;
+  if (vn) return Promise.resolve(vn);
+  vnStarting = (async () => {
+    try {
+      const origin = vn360plusOrigin(app.isPackaged, process.env.BUZZ_VN360PLUS_ORIGIN);
+      const vault = await openVault();
+      vn = new Vn360Plus(vault, origin, publishVnState);
+      await vn.start();
+      return vn;
+    } catch {
+      vn = undefined;
+      vnStartupState = { phase: "signedOut", error: "storage" };
+      publishVnState(vnStartupState);
+    }
+  })().finally(() => { vnStarting = undefined; });
+  return vnStarting;
+}
+
+function startMessenger(host: BrowserWindow, background = false): Promise<void> {
+  if (service) return Promise.resolve();
+  if (messengerStartup) return background ? messengerStartup : messengerStartup.then(() => startMessenger(host));
+  messengerStorageError = false;
+  messengerStartup = startService(host, background).finally(() => { messengerStartup = undefined; });
+  return messengerStartup;
+}
+
+async function startService(host: BrowserWindow, background: boolean) {
+  let vault: Vault;
   try {
-    await vault.open();
-  } catch (error) {
-    // Không có kho khóa của hệ điều hành (vd Linux thiếu keyring) → không lưu mật khẩu dạng chữ thường.
-    vaultError = error instanceof Error ? error.message : String(error);
-    broadcast("ym:session", { ...signedOut, error: "vault" });
+    vault = await openVault();
+  } catch {
+    messengerStorageError = true;
+    broadcast("ym:session", messengerStorageFailure);
     return;
   }
-  service = new MessengerService(vault, host, {
-    session: (s: SessionView) => broadcast("ym:session", s),
+  if (host.isDestroyed()) return;
+  let messengerConnected = false;
+  const next = new MessengerService(vault, host, {
+    session: (s: SessionView) => {
+      broadcast("ym:session", s);
+      const connected = s.phase === "signedIn";
+      if (connected && !messengerConnected && messengerWin?.isVisible()) {
+        messengerWin.hide();
+        showHome();
+      }
+      messengerConnected = connected;
+    },
     contacts: (c: ContactView[]) => broadcast("ym:contacts", c),
     conversation: (id: string, view: ConversationView) => broadcast("ym:conversation", id, view),
     incoming: (id: string) => openIm(id, undefined, false),
   });
-  broadcast("ym:session", service.sessionView());
-  service.start();
+  if (background && !next.canRestore()) return;
+  service = next;
+  broadcast("ym:session", next.sessionView());
+  try {
+    await next.start(background);
+  } catch {
+    await next.cancelSignIn().catch(() => undefined);
+  }
 }
 
 app.whenReady().then(() => {
@@ -383,22 +634,30 @@ app.whenReady().then(() => {
   if (smokeTest) runStartupSmoke(buddyWin);
   else {
     const host = buddyWin;
-    // Accessing safeStorage can wait on a macOS Keychain prompt. Let the first
-    // renderer paint and connect before opening the vault, or its IPC startup
-    // can time out while the main thread waits for the user's confirmation.
     host.once("ready-to-show", () => setImmediate(() => {
-      if (!host.isDestroyed()) void startService(host);
+      if (host.isDestroyed()) return;
+      let timer: ReturnType<typeof setTimeout>;
+      const deadline = new Promise<void>(resolve => { timer = setTimeout(resolve, 8_000); });
+      const connections = Promise.allSettled([
+        restoreWebChats(host),
+        startVn360Plus(),
+        startMessenger(host, true),
+      ]);
+      void Promise.race([connections, deadline]).finally(() => {
+        clearTimeout(timer);
+        restoringProviders = false;
+        if (!host.isDestroyed()) host.webContents.send("providers:restored");
+      });
     }));
   }
 });
 app.on("activate", () => {
   if (!buddyWin || buddyWin.isDestroyed() || buddyWin.webContents.isLoading()) return;
-  if (buddyWin.isMinimized()) buddyWin.restore();
-  buddyWin.show();
-  buddyWin.focus();
+  showHome();
 });
 let quitting = false;
 app.on("before-quit", (e) => {
+  vn?.stop();
   if (quitting || !service) return;
   // Chờ xóa mật khẩu/ phiên (khi không chọn Remember) rồi mới thoát.
   e.preventDefault();

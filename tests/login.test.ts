@@ -60,6 +60,18 @@ test("late hydrated form stays waiting and then becomes ready instead of consumi
   assert.equal(invoke(), "ready");
   assert.equal(invoke("submit"), "submitted");
 });
+test("a login-looking form inside the Messenger inbox cannot submit account credentials", () => {
+  const { dom, invoke } = page(
+    '<form><input name="email"><input type="password"><button>Log in</button></form>',
+    "https://www.facebook.com/messages/",
+  );
+  try {
+    assert.equal(invoke("submit"), "authenticated");
+    assert.equal(dom.window.document.querySelector<HTMLInputElement>('input[type="password"]')!.value, "");
+  } finally {
+    dom.window.close();
+  }
+});
 test("verification and rejected credentials stop submission, including disabled/hidden forms", () => {
   const checkpoint = page('<input autocomplete="one-time-code">');
   assert.equal(checkpoint.invoke("submit"), "verification");
