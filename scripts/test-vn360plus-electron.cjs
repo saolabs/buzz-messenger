@@ -37,12 +37,14 @@ const peer = { ...me, username: 'friend', name: 'Test Friend' };
 const messages = [{ id: 1, from: 'friend', to: 'test', type: 'text', body: 'Fixture greeting', client_id: null, sent_at: '2026-11-28T10:00:00Z', read_at: null }];
 const requests = [];
 let failSend = true;
+let uploaded;
 global.fetch = async (input, options) => {
   const url = new URL(input);
   assert.equal(url.origin, 'https://vn360plus.com');
   assert.equal(options.redirect, 'error');
   const headers = new Headers(options.headers);
-  const body = options.body && JSON.parse(options.body);
+  const body = options.body instanceof FormData ? Object.fromEntries(options.body) : options.body && JSON.parse(options.body);
+  if (/\/images\/\d+$/.test(url.pathname)) return new Response(uploaded);
   const method = options.method ?? 'GET';
   requests.push({ path: url.pathname + url.search, method, clientId: body?.client_id });
   if (url.pathname === '/api/chat/token' && method === 'POST') {
@@ -60,6 +62,10 @@ global.fetch = async (input, options) => {
   if (url.pathname.endsWith('/messages') && method === 'POST') {
     let sent = messages.find(message => message.client_id === body.client_id);
     if (!sent) {
+      if (body.type === 'image') {
+        uploaded = await body.image.arrayBuffer();
+        body.image = { url: 'https://vn360plus.com/api/chat/images/1', width: 1920, height: 1200 };
+      }
       sent = { ...body, id: messages.length + 1, from: 'test', to: 'friend', sent_at: '2026-11-28T10:00:05Z', read_at: null };
       messages.push(sent);
     }
@@ -125,6 +131,33 @@ app.whenReady().then(async () => {
   assert.equal(messages.filter(message => message.body === 'Hello fixture').length, 1);
   const sends = requests.filter(request => request.method === 'POST' && request.path.endsWith('/messages'));
   assert.equal(sends[0].clientId, sends[1].clientId);
+  // Ảnh: tệp sai bị chặn trong app, ảnh lớn được thu nhỏ trước khi gửi.
+  const posts = () => requests.filter(request => request.method === 'POST' && request.path.endsWith('/messages')).length;
+  const before = posts();
+  await chat.webContents.executeJavaScript(`(async () => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 4000, height: 2500 });
+    const ctx = canvas.getContext('2d');
+    for (let i = 0; i < 3000; i++) { ctx.fillStyle = 'hsl(' + Math.random() * 360 + ' 70% 60%)'; ctx.fillRect(Math.random() * 4000, Math.random() * 2500, 150, 150); }
+    const photo = await new Promise(done => canvas.toBlob(done, 'image/jpeg', 0.95));
+    const files = new DataTransfer();
+    files.items.add(new File([photo], 'photo.jpg'));
+    files.items.add(new File(['<?php'], 'fake.png', { type: 'image/png' }));
+    const gif = new Uint8Array(2 * 1024 * 1024 + 1);
+    gif.set([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]);
+    files.items.add(new File([gif], 'big.gif', { type: 'image/gif' }));
+    const picker = document.querySelector('.file-picker');
+    picker.files = files.files;
+    picker.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await waitFor(() => chat.webContents.executeJavaScript(`document.querySelectorAll('.queued-file').length === 1 && document.querySelector('.composer-error')?.textContent.includes('fake.png') && document.querySelector('.composer-error').textContent.includes('big.gif')`));
+  assert.equal(posts(), before, 'nothing may be uploaded before Send');
+  assert.equal(await chat.webContents.executeJavaScript(`window.ym.vnSendImage({ bytes: new TextEncoder().encode('<?php').buffer, client_id: 'x' }).then(() => 'sent', () => 'refused')`), 'refused');
+  await chat.webContents.executeJavaScript(`document.querySelector('.send-button').click()`);
+  await waitFor(() => chat.webContents.executeJavaScript(`document.querySelector('img.att-image')?.naturalWidth === 1920 && !document.querySelector('.queued-file')`));
+  assert.equal(posts(), before + 1);
+  assert.ok(uploaded.byteLength < 2 * 1024 * 1024);
+  assert.equal(Buffer.from(uploaded).subarray(8, 12).toString(), 'WEBP');
+  if (process.env.BUZZ_SCREENSHOT) writeFileSync(process.env.BUZZ_SCREENSHOT, (await chat.webContents.capturePage()).toPNG());
   await home.webContents.executeJavaScript(`window.ym.vnSignOut()`);
   await waitFor(() => chat.isDestroyed());
   assert.ok(requests.some(request => request.method === 'DELETE' && request.path === '/api/chat/token'));

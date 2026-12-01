@@ -5,8 +5,11 @@ export type VnMessage = {
   id: number;
   from: string;
   to: string;
-  type: "text" | "buzz";
+  type: "text" | "buzz" | "audible" | "image";
   body: string;
+  // Tin audible: âm thanh dùng chung, tin chỉ mang mã.
+  sound?: { id: string; name: string; url: string };
+  image?: { url: string; width: number; height: number };
   client_id: string | null;
   sent_at: string;
   read_at: string | null;
@@ -28,7 +31,8 @@ export type VnSavedSignIn = {
   token?: string;
   expires_at?: string | null;
 };
-export type VnSend = { type: "text" | "buzz"; body: string; client_id: string };
+export type VnSend = { type: "text" | "buzz" | "audible"; body: string; client_id: string };
+export type VnImageSend = { bytes: ArrayBuffer; client_id: string };
 export type VnCursor = { before?: number; after?: number };
 
 export function mergeVnMessages(current: VnMessage[], incoming: VnMessage[]) {

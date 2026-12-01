@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { VN360PLUS_ORIGIN, type VnCredentials, type VnCursor, type VnFriend, type VnMessage, type VnPerson, type VnSavedSignIn, type VnSend, type VnSession } from "../src/core/vn360plus.ts";
+import { VN360PLUS_ORIGIN, type VnCredentials, type VnCursor, type VnFriend, type VnImageSend, type VnMessage, type VnPerson, type VnSavedSignIn, type VnSend, type VnSession } from "../src/core/vn360plus.ts";
+import { sniffImage, VN_IMAGE_MAX } from "../src/core/vn-image.ts";
 import type { Vault } from "./vault.ts";
 
 type Token = { token: string; expires_at: string | null };
@@ -113,6 +114,25 @@ export class Vn360Plus {
     return this.authorized<VnMessage>(`${this.friendPath(username)}/messages`, { method: "POST", body: JSON.stringify(message) });
   }
 
+  sendImage(username: string, { bytes, client_id }: VnImageSend) {
+    const type = sniffImage(new Uint8Array(bytes)) ?? "application/octet-stream";
+    const form = new FormData();
+    form.set("type", "image");
+    form.set("client_id", client_id);
+    form.set("image", new Blob([bytes], { type }), `image.${type.slice(6).replace("jpeg", "jpg")}`);
+    return this.authorized<VnMessage>(`${this.friendPath(username)}/messages`, { method: "POST", body: form });
+  }
+
+  // Ảnh riêng tư: cần mã đăng nhập nên main tải rồi đưa cho cửa sổ dạng data:, mã không rời main.
+  image(id: number) {
+    return this.authorized<string>(`/images/${id}`, undefined, async response => {
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      const mime = sniffImage(bytes);
+      if (!mime || bytes.length > VN_IMAGE_MAX) throw new Error("invalid chat image");
+      return `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`;
+    });
+  }
+
   async markRead(username: string, upTo: number) {
     const result = await this.authorized<{ updated: number }>(`${this.friendPath(username)}/read`, { method: "POST", body: JSON.stringify({ up_to: upTo }) });
     const friend = this.state.phase === "signedIn" && this.state.friends.find(person => person.username === username);
@@ -177,12 +197,12 @@ export class Vn360Plus {
     }
   }
 
-  private async authorized<T>(path: string, options?: RequestInit): Promise<T> {
+  private async authorized<T>(path: string, options?: RequestInit, read?: (response: Response) => Promise<T>): Promise<T> {
     const token = this.token;
     if (!token) throw new VnApiError(401);
     const run = this.run;
     try {
-      const result = await this.api<T>(path, options, token);
+      const result = await this.api<T>(path, options, token, read);
       if (run !== this.run) throw new Error("stale-session");
       return result;
     } catch (error) {
@@ -206,14 +226,16 @@ export class Vn360Plus {
     if (run === this.run) this.saved = profile;
   }
 
-  private async api<T>(path: string, options?: RequestInit, token?: string) {
+  private async api<T>(path: string, options?: RequestInit, token?: string, read?: (response: Response) => Promise<T>): Promise<T> {
+    const form = options?.body instanceof FormData;
     const response = await this.request(`${this.origin}/api/chat${path}`, {
       ...options,
       redirect: "error",
-      headers: { Accept: "application/json", ...(options?.body ? { "Content-Type": "application/json" } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      signal: AbortSignal.timeout(10_000),
+      headers: { Accept: "application/json", ...(options?.body && !form ? { "Content-Type": "application/json" } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      signal: AbortSignal.timeout(form || read ? 60_000 : 10_000),
     });
     if (!response.ok) throw new VnApiError(response.status);
+    if (read) return read(response);
     const result = await response.json() as { data: T };
     if (!result || !("data" in result)) throw new Error("invalid chat response");
     return result.data;

@@ -1,9 +1,10 @@
-# Buzz! Messenger v0.3.1
+# Buzz! Messenger v0.4.0
 
 ## What's new
 
-- VN 360plus chat window now matches the Messenger window.
-- The VN 360plus icon appears on its tab, in the profile menu, the contact list headers and the chat window title bar.
+- VN 360plus chat: send images. Attach, drop or paste up to 10 images; they are checked and shrunk on your computer before anything is uploaded (PNG, JPEG, GIF, WebP, up to 5 MB each; animated images up to 2 MB, kept as they are).
+- VN 360plus chat images are private: only the two friends in the conversation can open them.
+- VN 360plus chat: Audibles (Yahoo!, Hello!, BUZZ!). The sound is already in the app, so no file is uploaded.
 
 ## Storage change (since 0.3.0) - please read
 
@@ -12,7 +13,8 @@
 
 ## Tiếng Việt
 
-- Cửa sổ chat VN 360plus đồng bộ với cửa sổ Messenger; thêm icon VN 360plus trên tab, menu hồ sơ, danh bạ và thanh tiêu đề.
+- Chat VN 360plus gửi được ảnh: đính kèm, kéo thả hoặc dán, tối đa 10 ảnh mỗi lần; kiểm tra và thu nhỏ ngay trên máy trước khi tải lên (tối đa 5 MB, ảnh động 2 MB giữ nguyên). Ảnh chỉ hai người trong cuộc xem được.
+- Chat VN 360plus có âm thanh vui (Yahoo!, Hello!, BUZZ!), không cần tải tệp lên.
 - **Cách lưu (từ 0.3.0):** không dùng Keychain/kho khóa hệ điều hành. Khóa giải mã nằm cùng thư mục dữ liệu, ai đọc được thư mục đó thì giải mã được; đừng lưu đăng nhập trên máy dùng chung. Nâng từ 0.2.x trở xuống cần đăng nhập lại một lần.
 
 ## Verification and limits

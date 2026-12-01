@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { mergeVnMessages, type VnMessage, type VnSend, type VnSession } from "../core/vn360plus.ts";
+import { AUDIBLES } from "../core/uploads.ts";
 import { Avatar, statusIcon, useAvatar } from "./buddy.tsx";
 import { Composer } from "./composer.tsx";
 import { Frame, useZoomItems, type Menu } from "./frame.tsx";
@@ -7,11 +8,39 @@ import { ProviderIcon } from "./provider-icon.tsx";
 import { DisplayImages, ToolbarButton } from "./im.tsx";
 import { useLang, useT } from "./i18n.ts";
 import { Rich, useEmoticons } from "./rich.tsx";
-import { Icon, playSound, Slice } from "./skin.tsx";
+import { Icon, mediaUrl, playSound, Slice } from "./skin.tsx";
 
 const BUZZ = "BUZZ!!!";
 // Gõ tay "buzz!!!" cũng là BUZZ, như cửa sổ Messenger.
 const isBuzzText = (text: string) => /^buzz!+$/i.test(text.trim());
+
+// Âm thanh đã có sẵn trong app, tin chỉ mang mã. Mã lạ (máy chủ mới thêm) thì chỉ hiện tên.
+const audibleFile = (id?: string) => AUDIBLES.find(a => a.id === id)?.file;
+function playAudible(id?: string) {
+  const file = audibleFile(id);
+  if (file) void new Audio(mediaUrl(file)).play().catch(() => {});
+  else playSound("message.wav");
+}
+
+// Ảnh riêng tư: main tải kèm mã đăng nhập. Chiều cao giữ trước theo kích thước máy chủ báo để lịch sử không nhảy.
+function VnImage({ id, image, onView }: { id: number; image: { width: number; height: number }; onView: (src: string) => void }) {
+  const t = useT();
+  const [src, setSrc] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let canceled = false;
+    setFailed(false);
+    window.ym.vnImage(id).then(loaded => { if (!canceled) setSrc(loaded); }, () => { if (!canceled) setFailed(true); });
+    return () => { canceled = true; };
+  }, [id, retry]);
+  if (failed) return <span className="att att-note">{t("im.imageFailed")} <button className="load-more" onClick={() => setRetry(n => n + 1)}>{t("providers.retry")}</button></span>;
+  const scale = Math.min(1, 240 / Math.max(image.width, image.height, 1));
+  const size = { width: Math.round(image.width * scale), height: Math.round(image.height * scale) };
+  return <div className="att">{src
+    ? <img className="att-image" src={src} alt={t("im.image")} style={{ ...size, height: "auto", aspectRatio: `${image.width} / ${image.height}` }} onClick={() => onView(src)} />
+    : <div className="att-image" style={size} role="status" aria-label={t("im.image")} />}</div>;
+}
 
 export function useVnSession() {
   const [session, setSession] = useState<VnSession>({ phase: "loading" });
@@ -51,6 +80,13 @@ export function VnChat({ username }: { username: string }) {
   const latest = useRef(0);
   const initialized = useRef(false);
   const pending = useRef(new Map<string, VnSend>());
+  const [viewing, setViewing] = useState<string>();
+  useEffect(() => {
+    if (!viewing) return;
+    const close = (e: KeyboardEvent) => e.key === "Escape" && setViewing(undefined);
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [viewing]);
   const [shaking, setShaking] = useState(false);
   const emoticons = useEmoticons();
   const zoomItems = useZoomItems();
@@ -80,7 +116,11 @@ export function VnChat({ username }: { username: string }) {
           if (initialized.current && fresh.length) {
             const buzz = fresh.some(message => message.type === "buzz");
             if (buzz) shake();
-            else playSound("message.wav");
+            else {
+              const audible = fresh.findLast(message => message.type === "audible");
+              if (audible) playAudible(audible.sound?.id);
+              else playSound("message.wav");
+            }
           }
           const next = incoming.at(-1)?.id ?? cursor;
           latest.current = Math.max(latest.current, next);
@@ -133,10 +173,9 @@ export function VnChat({ username }: { username: string }) {
     finally { setLoadingOlder(false); }
   };
 
-  const send = async (text: string): Promise<boolean> => {
-    const type: VnSend["type"] = isBuzzText(text) ? "buzz" : "text";
-    const content = type === "text" ? text.trim() : "";
-    if (!friend || sending.current || (type === "text" && !content)) return false;
+  const send = (text: string) => isBuzzText(text) ? post("buzz", "") : post("text", text.trim());
+  const post = async (type: VnSend["type"], content: string): Promise<boolean> => {
+    if (!friend || sending.current || (type !== "buzz" && !content)) return false;
     sending.current = true;
     setSendError(false);
     // Gửi lại cùng nội dung sau lỗi dùng lại client_id, máy chủ không tạo tin trùng.
@@ -149,6 +188,20 @@ export function VnChat({ username }: { username: string }) {
       setMessages(all => mergeVnMessages(all, [sent]));
       pending.current.delete(key);
       if (type === "buzz") shake();
+      else if (type === "audible") playAudible(content);
+      return true;
+    } catch { setSendError(true); return false; }
+    finally { sending.current = false; }
+  };
+
+  const sendImage = async (file: File, id: string): Promise<boolean> => {
+    if (!friend || sending.current) return false;
+    sending.current = true;
+    setSendError(false);
+    try {
+      const sent = await window.ym.vnSendImage({ bytes: await file.arrayBuffer(), client_id: id });
+      pinned.current = true;
+      setMessages(all => mergeVnMessages(all, [sent]));
       return true;
     } catch { setSendError(true); return false; }
     finally { sending.current = false; }
@@ -207,15 +260,22 @@ export function VnChat({ username }: { username: string }) {
               {messages.map(message => (
                 <div key={message.id} className="line" data-message-id={message.id} title={clock(message.sent_at)}>
                   <span className={`who ${message.from === username ? "them" : "me"}`}>{message.from === username ? name : me?.name ?? t("im.you")}</span>:{" "}
-                  {message.type === "buzz" ? <span className="buzz">{BUZZ}</span> : <Rich text={message.body} emoticons={emoticons} />}
+                  {message.type === "buzz" ? <span className="buzz">{BUZZ}</span> : message.type === "audible" && audibleFile(message.sound?.id)
+                    ? <button className="att-play" onClick={() => playAudible(message.sound?.id)}>{message.body}</button>
+                    : message.type === "image" && message.image
+                    ? <VnImage id={message.id} image={message.image} onView={setViewing} />
+                    : <Rich text={message.body} emoticons={emoticons} />}
                 </div>
               ))}
               {sendError && <div className="send-error" role="alert">{t("vn360plus.sendFailed")}</div>}
             </div>
-            <Composer contactId={friend ? username : undefined} disabled={!friend} onSend={send} textOnly maxLength={2000} />
+            <Composer contactId={friend ? username : undefined} disabled={!friend} onSend={send} onAudible={id => post("audible", id)} onImage={sendImage} textOnly maxLength={2000} />
           </div>
           <DisplayImages them={<Avatar src={avatar} size={96} />} me={<Avatar src={myAvatar} size={48} />} />
         </div>
+        {viewing && (
+          <div className="viewer" onClick={() => setViewing(undefined)} title={t("im.closeImage")}><img src={viewing} alt="" /></div>
+        )}
         <div className="im-statusbar">
           {last && <>{t("im.last", { t: clock(last.sent_at) })}</>}
           <span className="grow" />

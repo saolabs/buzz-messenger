@@ -7,11 +7,12 @@ import { Vault } from "./vault.ts";
 import { runStartupSmoke } from "./startup-smoke.ts";
 import { Uploads } from "./uploads.ts";
 import { AUDIBLES } from "../src/core/uploads.ts";
+import { refuseImage } from "../src/core/vn-image.ts";
 import { showAboutWindow } from "./about.ts";
 import { CHAT_PROVIDER_IDS, CHAT_PROVIDERS, isWebChatProvider, type WebChatBounds, type WebChatProvider } from "../src/core/chat-providers.ts";
 import { WebChatWindow } from "./web-chat-window.ts";
 import { Vn360Plus, vn360plusOrigin } from "./vn360plus.ts";
-import type { VnCredentials, VnCursor, VnSend, VnSession } from "../src/core/vn360plus.ts";
+import type { VnCredentials, VnCursor, VnImageSend, VnSend, VnSession } from "../src/core/vn360plus.ts";
 
 // Smoke runs use an isolated profile and never start the Messenger service.
 const smokeTest = process.argv.includes("--smoke-test");
@@ -467,10 +468,23 @@ ipcMain.handle("vn:messages", (e, cursor: VnCursor | null) => {
 });
 ipcMain.handle("vn:send", (e, input: VnSend | undefined) => {
   const username = vnChatFriend(e);
-  if (!vn || (input?.type !== "text" && input?.type !== "buzz") || typeof input.body !== "string" ||
+  if (!vn || (input?.type !== "text" && input?.type !== "buzz" && input?.type !== "audible") || typeof input.body !== "string" ||
       input.body.length > 2000 || (input.type === "text" && !input.body.trim()) ||
+      (input.type === "audible" && !AUDIBLES.some(a => a.id === input.body)) ||
       typeof input.client_id !== "string" || !/^[a-zA-Z0-9-]{1,64}$/.test(input.client_id)) throw new Error("Tin nhắn VN360Plus không hợp lệ.");
   return vn.send(username, { type: input.type, body: input.body, client_id: input.client_id });
+});
+ipcMain.handle("vn:sendImage", (e, input: VnImageSend | undefined) => {
+  const username = vnChatFriend(e);
+  // Kiểm tra lại trước khi có byte nào rời máy, không tin renderer.
+  if (!vn || !(input?.bytes instanceof ArrayBuffer) || refuseImage(new Uint8Array(input.bytes)) ||
+      typeof input.client_id !== "string" || !/^[a-zA-Z0-9-]{1,64}$/.test(input.client_id)) throw new Error("Ảnh VN360Plus không hợp lệ.");
+  return vn.sendImage(username, { bytes: input.bytes, client_id: input.client_id });
+});
+ipcMain.handle("vn:image", (e, id: unknown) => {
+  vnChatFriend(e);
+  if (!vn || !validMessageId(id)) throw new Error("Ảnh VN360Plus không hợp lệ.");
+  return vn.image(id);
 });
 ipcMain.handle("vn:read", async (e, upTo: unknown) => {
   const username = vnChatFriend(e);

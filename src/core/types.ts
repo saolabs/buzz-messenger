@@ -1,6 +1,6 @@
 import type { ChatProvider, WebChatBounds, WebChatProvider, WebChatStatus } from "./chat-providers.ts";
 import type { FileSendResult, StagedFile } from "./uploads.ts";
-import type { VnCredentials, VnCursor, VnMessage, VnSavedSignIn, VnSend, VnSession } from "./vn360plus.ts";
+import type { VnCredentials, VnCursor, VnMessage, VnSavedSignIn, VnImageSend, VnSend, VnSession } from "./vn360plus.ts";
 // Kiểu dữ liệu Messenger lấy từ master-chat (bộ đọc DOM, vault) + kiểu cho giao diện Y!M.
 export type Platform = "messenger-personal";
 
@@ -212,6 +212,8 @@ export type Bridge = {
   openVnChat(username: string): void;
   vnMessages(cursor: VnCursor): Promise<VnMessage[]>;
   vnSend(message: VnSend): Promise<VnMessage>;
+  vnSendImage(image: VnImageSend): Promise<VnMessage>;
+  vnImage(id: number): Promise<string>;
   vnRead(upTo: number): Promise<void>;
   detachIm(contactId: string): void;
   onImOpen(cb: (contactId: string, focus: boolean) => void): () => void;
