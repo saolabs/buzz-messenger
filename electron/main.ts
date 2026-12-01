@@ -11,6 +11,7 @@ import { refuseImage } from "../src/core/vn-image.ts";
 import { showAboutWindow } from "./about.ts";
 import { CHAT_PROVIDER_IDS, CHAT_PROVIDERS, isWebChatProvider, type WebChatBounds, type WebChatProvider } from "../src/core/chat-providers.ts";
 import { WebChatWindow } from "./web-chat-window.ts";
+import type { ZaloThreadView } from "../src/core/zalo.ts";
 import { Vn360Plus, vn360plusOrigin } from "./vn360plus.ts";
 import type { VnCredentials, VnCursor, VnImageSend, VnSend, VnSession } from "../src/core/vn360plus.ts";
 
@@ -190,6 +191,39 @@ function openVnChat(username: string) {
   win.once("closed", () => { if (vnChats.get(username) === win) vnChats.delete(username); });
 }
 
+// Trang Zalo chỉ mở được một hội thoại mỗi lúc, nên chỉ có một cửa sổ chat Zalo.
+let zaloChat: { win: BrowserWindow; id: string; view: ZaloThreadView } | undefined;
+
+function openZaloChat(id: string) {
+  if (zaloChat && !zaloChat.win.isDestroyed() && zaloChat.id === id) {
+    if (zaloChat.win.isMinimized()) zaloChat.win.restore();
+    zaloChat.win.show();
+    zaloChat.win.focus();
+    return;
+  }
+  const previous = zaloChat;
+  openWebChat("zalo", false);
+  const chat = webChats.get("zalo")!;
+  const win = createWindow("im", false, `zaloChat/${encodeURIComponent(id)}`);
+  win.setTitle("Zalo");
+  const state = { win, id, view: {} as ZaloThreadView };
+  zaloChat = state;
+  previous?.win.close();
+  win.once("closed", () => {
+    if (zaloChat !== state) return;
+    zaloChat = undefined;
+    if (!chat.window.isDestroyed()) chat.closeThread();
+  });
+  void chat.watchThread(id, view => {
+    state.view = view;
+    if (!win.isDestroyed()) win.webContents.send("zalo:thread", view);
+  });
+}
+
+function zaloChatFor(e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) {
+  return zaloChat && !zaloChat.win.isDestroyed() && zaloChat.win.webContents === e.sender && e.senderFrame === e.sender.mainFrame ? zaloChat : undefined;
+}
+
 function openWebChat(provider: WebChatProvider, show = true, checked?: () => void) {
   const existing = webChats.get(provider);
   if (existing && !existing.window.isDestroyed()) {
@@ -367,8 +401,18 @@ ipcMain.handle("web-chat:connections", (e) => isHomeSender(e) ? Object.fromEntri
 ipcMain.on("web-chat:open-contact", (e, provider: unknown, id: unknown) => {
   if (!isHomeSender(e) || !isWebChatProvider(provider) || typeof id !== "string" ||
       !connectedWebChats.get(provider)?.contacts.some(contact => contact.id === id)) return;
-  openWebChat(provider);
-  webChats.get(provider)?.openContact(id);
+  openZaloChat(id);
+});
+ipcMain.handle("zalo:thread", e => zaloChatFor(e)?.view ?? {});
+ipcMain.handle("zalo:send", (e, text: unknown) => {
+  const chat = zaloChatFor(e);
+  if (!chat || typeof text !== "string" || !text.trim() || text.length > 3000) return { ok: false, error: "unavailable" };
+  return webChats.get("zalo")?.send(chat.id, text.trim()) ?? { ok: false, error: "unavailable" };
+});
+ipcMain.on("zalo:openWeb", e => {
+  const chat = zaloChatFor(e);
+  if (!chat) return;
+  openWebChat("zalo");
 });
 
 // ---- Messenger thật ----

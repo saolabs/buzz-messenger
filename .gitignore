@@ -19,3 +19,5 @@ dist/
 key.secure
 data.vault*
 .lcagent/
+# Khung DOM Zalo (đã che nội dung) lấy để viết phần đọc/gửi tin
+.zalo-probe/
