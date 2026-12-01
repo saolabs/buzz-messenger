@@ -3,6 +3,7 @@ import { mergeVnMessages, type VnMessage, type VnSend, type VnSession } from "..
 import { Avatar, statusIcon, useAvatar } from "./buddy.tsx";
 import { Composer } from "./composer.tsx";
 import { Frame, useZoomItems, type Menu } from "./frame.tsx";
+import { ProviderIcon } from "./provider-icon.tsx";
 import { DisplayImages, ToolbarButton } from "./im.tsx";
 import { useLang, useT } from "./i18n.ts";
 import { Rich, useEmoticons } from "./rich.tsx";
@@ -170,7 +171,7 @@ export function VnChat({ username }: { username: string }) {
 
   return (
     <div className={shaking ? "shake" : ""} style={{ height: "100%" }}>
-      <Frame title={`${name} (${t(`status.${status}`)})`} menus={menus}>
+      <Frame title={`${name} (${t(`status.${status}`)})`} icon={<ProviderIcon provider="vn360plus" announce />} menus={menus}>
         <div className="im-toolbar">
           <ToolbarButton icon="images/video.png" w={24} h={31} label={t("im.video")} />
           <ToolbarButton icon="images/voice.png" w={21} h={32} label={t("im.voice")} />

@@ -44,7 +44,7 @@ function ProviderTabs({ selected, connected, panelId, onSelect }: {
               tabIndex={active || (!selected && index === 0) ? 0 : -1} onClick={() => onSelect(provider)}
               className={`fl-tab${active ? " checked" : ""}`}
               title={t(connected[provider] ? "providers.showContacts" : "providers.connect", { service: providerName(provider) })}>
-              {provider !== "vn360plus" && <ProviderIcon provider={provider} />}
+              <ProviderIcon provider={provider} />
               <span className="provider-tab-label">{provider === "vn360plus" ? "VN 360 Plus" : providerName(provider)}</span>
             </button>
           </Slice>
@@ -90,7 +90,7 @@ function ProfilePicker({ selected, connected, onSelect }: {
           <button type="button" key={provider} className="menu-row profile-picker-option" aria-pressed={selected === provider}
             disabled={!connected[provider]} onClick={() => { onSelect(provider); closePicker(); }}>
             <span className="menu-check" aria-hidden="true">{selected === provider ? "✓" : ""}</span>
-            {provider !== "vn360plus" && <ProviderIcon provider={provider} />}
+            <ProviderIcon provider={provider} />
             <span>{providerName(provider)}</span>
             {!connected[provider] && <span className="profile-picker-unavailable">{t("me.profileDisconnected")}</span>}
           </button>
@@ -234,7 +234,7 @@ export function HomeWindow({ skins }: { skins: string[] }) {
   const directoryHeader = (provider: HomeProvider, grouped = false) => (
     <div className="provider-list-header">
       <span className="provider-list-title">
-        {grouped && provider !== "vn360plus" && <ProviderIcon provider={provider} />}
+        {grouped && <ProviderIcon provider={provider} />}
         {grouped ? providerName(provider) : `${t(`tab.${tab}`)} · ${providerName(provider)}`}
       </span>
       {provider !== "vn360plus" && <button type="button" className="provider-action" onClick={() => window.ym.openChatProvider(provider)}>
