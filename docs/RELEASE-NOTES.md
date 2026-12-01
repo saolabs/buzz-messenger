@@ -1,23 +1,19 @@
-# Buzz! Messenger v0.3.0
+# Buzz! Messenger v0.3.1
 
 ## What's new
 
-- A new home window to choose a chat service.
-- VN 360plus chat: sign in with your vn360plus.com account, see friends, chat and send BUZZ! in a classic window.
-- Zalo: opens Zalo's own web chat (chat.zalo.me) inside the app.
-- English is the default language; branded About window.
-- Fixed duplicate, misplaced and mis-attached Messenger messages; opened threads are marked as seen.
+- VN 360plus chat window now matches the Messenger window.
+- The VN 360plus icon appears on its tab, in the profile menu, the contact list headers and the chat window title bar.
 
-## Storage change - please read
+## Storage change (since 0.3.0) - please read
 
 - Buzz no longer uses the system key store (Keychain, DPAPI, GNOME Keyring/KWallet). Saved sign-ins, cookies and history are still encrypted with AES-256-GCM, but the key is kept in the same app data folder. **Anyone who can read that folder can decrypt it.** Do not save sign-ins on a shared computer.
-- **Sign in again once after updating.** Data from earlier versions is not imported; the old encrypted files stay on disk.
+- Updating from 0.2.x or earlier: **sign in again once.** Older data is not imported; the old encrypted files stay on disk.
 
 ## Tiếng Việt
 
-- Màn hình chính mới để chọn dịch vụ chat; thêm chat VN 360plus (có BUZZ!) và mở Zalo web trong ứng dụng.
-- Sửa tin nhắn Messenger bị lặp, sai chỗ, gắn nhầm; mặc định tiếng Anh.
-- **Đổi cách lưu:** không còn dùng Keychain/kho khóa hệ điều hành. Khóa giải mã nằm cùng thư mục với dữ liệu, ai đọc được thư mục đó thì giải mã được; đừng lưu đăng nhập trên máy dùng chung. **Cập nhật xong cần đăng nhập lại một lần.**
+- Cửa sổ chat VN 360plus đồng bộ với cửa sổ Messenger; thêm icon VN 360plus trên tab, menu hồ sơ, danh bạ và thanh tiêu đề.
+- **Cách lưu (từ 0.3.0):** không dùng Keychain/kho khóa hệ điều hành. Khóa giải mã nằm cùng thư mục dữ liệu, ai đọc được thư mục đó thì giải mã được; đừng lưu đăng nhập trên máy dùng chung. Nâng từ 0.2.x trở xuống cần đăng nhập lại một lần.
 
 ## Verification and limits
 
