@@ -18,7 +18,7 @@ function savedFont() {
   catch { return defaultFont; }
 }
 
-// textOnly: máy chủ chỉ nhận chữ (VN360Plus) — ẩn audible và gửi tệp. onSend trả false thì giữ chữ để gửi lại.
+// textOnly: máy chủ chỉ nhận chữ (VN360Plus) — audible và gửi tệp vẫn hiện như cửa sổ Messenger nhưng bị tắt. onSend trả false thì giữ chữ để gửi lại.
 export function Composer({ contactId, disabled, onSend, textOnly = false, maxLength = 5000 }: { contactId?: string; disabled: boolean; onSend: (text: string) => void | Promise<boolean>; textOnly?: boolean; maxLength?: number }) {
   const t = useT(), emoticons = useEmoticons();
   const [draft, setDraft] = useState("");
@@ -114,10 +114,10 @@ export function Composer({ contactId, disabled, onSend, textOnly = false, maxLen
     onDrop={e => { e.preventDefault(); dragDepth.current = 0; setDrag(false); void add([...e.dataTransfer.files]); }}>
     <div className="im-imtoolbar">
       <Tool icon="IMWindow/im_tb_emoticon.png" w={25} title={t("im.emoticons")} active={panel === "emoji"} disabled={unavailable} onClick={() => toggle("emoji")} />
-      {!textOnly && <Tool icon="IMWindow/im_tb_audibles.png" w={20} title={t("im.audibles")} active={panel === "audibles"} disabled={unavailable} onClick={() => toggle("audibles")} />}
+      <Tool icon="IMWindow/im_tb_audibles.png" w={20} title={t("im.audibles")} hint={textOnly ? `${t("im.audibles")} ${t("notYet")}` : undefined} active={panel === "audibles"} disabled={unavailable || textOnly} onClick={() => toggle("audibles")} />
       <Tool icon="IMWindow/im_tb_format.png" w={13} title={t("im.format")} active={panel === "format"} disabled={unavailable} onClick={() => toggle("format")} />
       <Tool icon="IMWindow/im_tb_buzz.png" w={18} title={t("im.buzz")} disabled={unavailable} onClick={() => void onSend("BUZZ!!!")} />
-      {!textOnly && <Tool icon="images/SendFile.png" w={17} title={t("im.sendFile")} hint={`${t("im.sendFile")} · ${t("im.fileHint")}`} disabled={unavailable} onClick={() => picker.current?.click()} />}
+      <Tool icon="images/SendFile.png" w={17} title={t("im.sendFile")} hint={textOnly ? `${t("im.sendFile")} ${t("notYet")}` : `${t("im.sendFile")} · ${t("im.fileHint")}`} disabled={unavailable || textOnly} onClick={() => picker.current?.click()} />
       <input ref={picker} className="file-picker" type="file" multiple tabIndex={-1} aria-label={t("im.sendFile")} onChange={e => { void add([...e.target.files ?? []]); e.target.value = ""; }} />
       {panel === "emoji" && <div className="emo-picker" role="dialog" aria-label={t("im.emoticons")}>
         {emoticons.map(e => <button key={e.id} title={`${e.title} ${e.codes[0]}`} onClick={() => insert(e.codes[0])}><img src={mediaUrl(e.file)} alt={e.codes[0]} /></button>)}
