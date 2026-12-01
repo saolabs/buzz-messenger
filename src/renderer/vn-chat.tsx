@@ -3,7 +3,7 @@ import { mergeVnMessages, type VnMessage, type VnSend, type VnSession } from "..
 import { Avatar, statusIcon, useAvatar } from "./buddy.tsx";
 import { Composer } from "./composer.tsx";
 import { Frame, useZoomItems, type Menu } from "./frame.tsx";
-import { ToolbarButton } from "./im.tsx";
+import { DisplayImages, ToolbarButton } from "./im.tsx";
 import { useLang, useT } from "./i18n.ts";
 import { Rich, useEmoticons } from "./rich.tsx";
 import { Icon, playSound, Slice } from "./skin.tsx";
@@ -183,6 +183,12 @@ export function VnChat({ username }: { username: string }) {
           <Icon src={statusIcon(status)} w={10} h={10} />
           <span>{name}</span>
           <span className="friend-msg">{friend ? friend.status : ""}</span>
+          <Slice src="IMWindow/btn_bkgnd_invis_on_normal.png" n={8} states={[-1, 2, 1]} m={[3, 3, 3, 3]} className="btn hot small-btn" title={t("notYet")}>
+            <Icon src="images/addbuddy_clr.png" n={8} states={[0, 2, 1]} w={13} h={13} /> {t("im.addUser")}
+          </Slice>
+          <Slice src="IMWindow/btn_bkgnd_invis_on_normal.png" n={8} states={[-1, 2, 1]} m={[3, 3, 3, 3]} className="btn hot small-btn" title={t("notYet")}>
+            <Icon src="images/ignorebuddy.png" n={8} states={[0, 2, 1]} w={13} h={13} /> {t("im.ignoreUser")}
+          </Slice>
         </div>
         <div className="im-toggle">
           <button className="hot"><Icon src="IMWindow/im_view_toggle.png" n={8} states={[0, 2, 1]} w={23} h={12} /></button>
@@ -207,10 +213,7 @@ export function VnChat({ username }: { username: string }) {
             </div>
             <Composer contactId={friend ? username : undefined} disabled={!friend} onSend={send} textOnly maxLength={2000} />
           </div>
-          <Slice src="IMWindow/im_tb_disp_img_toggle_bg.png" m={[4, 4, 4, 4]} className="im-display">
-            <Avatar src={avatar} size={96} />
-            <Avatar src={myAvatar} size={48} />
-          </Slice>
+          <DisplayImages them={<Avatar src={avatar} size={96} />} me={<Avatar src={myAvatar} size={48} />} />
         </div>
         <div className="im-statusbar">
           {last && <>{t("im.last", { t: clock(last.sent_at) })}</>}

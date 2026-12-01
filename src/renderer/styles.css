@@ -1276,6 +1276,10 @@ textarea {
   border: 1px solid #ccc;
   background: #fff;
 }
+.im-display.collapsed { width: auto; padding: 4px 2px; justify-content: flex-end; }
+.display-bottom { display: flex; align-items: flex-end; gap: 4px; }
+.display-toggle { flex: none; padding: 0; border: 0; background: none; cursor: default; }
+.display-toggle .icon { display: block; }
 .im-statusbar {
   flex: none;
   height: 18px;

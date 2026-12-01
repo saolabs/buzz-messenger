@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Attachment, CallKind, ConversationView, Message } from "../core/types.ts";
 import { confirmPendingMessages, type PendingMessage } from "../core/pending-messages.ts";
 import { GroupIcon, statusIcon, useAvatar, useSession } from "./buddy.tsx";
@@ -21,6 +21,30 @@ const isSystemText = (text: string) => /\$PARTICIPANT_FIRST_NAME\(\d+\)|tin nh�
 const time = (at: number, lang: string) => new Date(at).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" });
 
 // Nút toolbar lớn: sprite 8 trạng thái có frame 1 = nhấn, 2 = hover; nền thường ẩn.
+// Khung ảnh đại diện bên phải: ảnh bạn chat ở trên, nút ẩn/hiện (im_tb_disp_img_toggle.png) cạnh ảnh của mình ở dưới.
+// Sprite 8 khung: 0-3 mũi tên "<" (đang thu gọn, bấm để hiện), 4-7 mũi tên ">" (đang hiện, bấm để ẩn); mỗi nhóm là thường, hover, nhấn, tắt.
+const DISPLAY_KEY = "buzz.displayImages";
+export function DisplayImages({ them, me }: { them: ReactNode; me: ReactNode }) {
+  const t = useT();
+  const [shown, setShown] = useState(() => localStorage.getItem(DISPLAY_KEY) !== "hidden");
+  const toggle = () => setShown(value => {
+    localStorage.setItem(DISPLAY_KEY, value ? "hidden" : "shown");
+    return !value;
+  });
+  const label = t(shown ? "im.hideImages" : "im.showImages");
+  return (
+    <Slice src="IMWindow/im_tb_disp_img_toggle_bg.png" m={[4, 4, 4, 4]} className={`im-display ${shown ? "" : "collapsed"}`}>
+      {shown && them}
+      <div className="display-bottom">
+        <button type="button" className="hot display-toggle" title={label} aria-label={label} aria-expanded={shown} onClick={toggle}>
+          <Icon src="IMWindow/im_tb_disp_img_toggle.png" n={8} states={shown ? [4, 6, 5] : [0, 2, 1]} w={29} h={22} />
+        </button>
+        {shown && me}
+      </div>
+    </Slice>
+  );
+}
+
 export function ToolbarButton({ icon, w, h, label, onClick, disabled = false }: { icon: string; w: number; h: number; label: string; onClick?: () => void; disabled?: boolean }) {
   const t = useT();
   return (
@@ -266,9 +290,13 @@ function Conversation({ view, pending, onSend }: { view: ConversationView | unde
           <Composer contactId={contact?.id} disabled={session?.phase !== "signedIn"} onSend={onSend} />
         </div>
 
-        <Slice src="IMWindow/im_tb_disp_img_toggle_bg.png" m={[4, 4, 4, 4]} className={`im-display ${contact?.kind === "group" ? "group-display" : ""}`}>
-          {contact?.kind === "group" ? <GroupMembers key={contact.id} contactId={contact.id} initial={view?.group} /> : <><img src={avatar} width={96} height={96} alt="" referrerPolicy="no-referrer" /><img src={myAvatar} width={48} height={48} alt="" referrerPolicy="no-referrer" /></>}
-        </Slice>
+        {contact?.kind === "group" ? (
+          <Slice src="IMWindow/im_tb_disp_img_toggle_bg.png" m={[4, 4, 4, 4]} className="im-display group-display">
+            <GroupMembers key={contact.id} contactId={contact.id} initial={view?.group} />
+          </Slice>
+        ) : (
+          <DisplayImages them={<img src={avatar} width={96} height={96} alt="" referrerPolicy="no-referrer" />} me={<img src={myAvatar} width={48} height={48} alt="" referrerPolicy="no-referrer" />} />
+        )}
       </div>
 
       {viewing && (
