@@ -125,6 +125,7 @@ jobs:
           npm run test:pagination
           npm run test:search
           npm run test:groups
+          npm run test:zalo
       - uses: actions/upload-artifact@v7
         with:
           name: installers-${{ matrix.platform }}-${{ matrix.arch }}

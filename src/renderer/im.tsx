@@ -226,7 +226,7 @@ function Conversation({ view, pending, onSend }: { view: ConversationView | unde
       </div>
 
       <div className="im-friendbar">
-        {contact && (contact.kind === "group" ? <GroupIcon /> : <Icon src={statusIcon(contact.status)} w={10} h={10} />)}
+        {contact && (contact.kind === "group" ? <GroupIcon /> : contact.status !== "unknown" && <Icon src={statusIcon(contact.status)} w={10} h={10} />)}
         <span>{name}</span>
         {contact?.kind === "group" && <span className="group-count">{t("group.chat")}{contact.memberCount !== undefined ? ` · ${contact.memberCount} ${t("group.members").toLocaleLowerCase()}` : ""}</span>}
         <span className="friend-msg" />
@@ -473,7 +473,7 @@ export function ImWindow() {
                     });
                   }}
                 >
-                  {c && <Icon src={statusIcon(c.status)} w={10} h={10} />}
+                  {c && c.status !== "unknown" && <Icon src={statusIcon(c.status)} w={10} h={10} />}
                   <span className="label">{c?.name ?? "…"}</span>
                   <span
                     className="x"

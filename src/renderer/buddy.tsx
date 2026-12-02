@@ -156,11 +156,11 @@ export function Tabs({ tab, onTab }: { tab: "contacts" | "updates"; onTab: (t: "
   );
 }
 
-export function SearchBar({ query, onQuery }: { query: string; onQuery: (q: string) => void }) {
+export function SearchBar({ query, onQuery, onAdd }: { query: string; onQuery: (q: string) => void; onAdd?: () => void }) {
   const t = useT();
   return (
     <Slice src="FriendList/SearchBar.png" m={[40, 7, 10, 7]} className="search-area">
-      <button className="add hot" title={t("menu.addContact")}>
+      <button type="button" className="add hot" title={t("menu.addContact")} aria-label={t("menu.addContact")} onClick={onAdd}>
         <Icon src="images/addbuddy.png" n={8} states={[0, 2, 1]} w={13} h={13} />
       </button>
       <div className="edit">
@@ -189,9 +189,13 @@ function ContactRow({ c, selected, onSelect, onOpen }: { c: ContactView; selecte
     >
       <Slice src="images/bg_hover.png" m={[2, 2, 2, 2]} className="bg hover" />
       <Slice src="images/bg_selected.png" m={[2, 2, 2, 2]} className="bg selected" />
-      {c.kind === "group" ? <GroupIcon className="opi" /> : <Icon src={statusIcon(c.status)} w={10} h={10} className="opi" />}
       <Avatar className="avatar" src={avatar} />
-      <div className="name">{c.name}</div>
+      <div className="fl-name-line">
+        <span className="opi" aria-hidden="true">
+          {c.kind === "group" ? <GroupIcon /> : <Icon src={statusIcon(c.status === "unknown" ? "offline" : c.status)} w={10} h={10} />}
+        </span>
+        <div className="name">{c.name}</div>
+      </div>
       {/* Messenger không có status message như Y!M → dòng thứ hai là tin gần nhất trong inbox. */}
       {c.preview && (
         <div className="msg">
@@ -276,7 +280,7 @@ export function ContactList({ contacts, query, loading, onOpen, embedded = false
     <div className={embedded ? "fl-inline" : "fl-box"} onScroll={localOnly ? undefined : onScroll}>
       <div className="fl-group" onClick={() => setOpen(!open)}>
         <img src={skinUrl(skin, open ? "expanded.gif" : "collapsed.gif")} alt="" />
-        {t("group.friends")} ({friends.filter(c => c.status !== "offline").length}/{friends.length})
+        {t("group.friends")} ({friends.filter(c => c.status !== "offline" && c.status !== "unknown").length}/{friends.length})
       </div>
       {open && friends.map(row)}
       {!!groups.length && <>
@@ -326,7 +330,7 @@ function UpdateRow({ c, children, onOpen }: { c: ContactView; children: React.Re
 
 // Bố cục theo LoginWnd.xml: ô ID/mật khẩu rộng 150, 3 checkbox, nút Sign In 80×23, link trợ giúp ở đáy.
 // Dùng chung bố cục cũ cho các dịch vụ, giữ việc xử lý thông tin đăng nhập trong main process.
-export function Login({ session, onInvisible, onPin, signIn = window.ym.signIn, cancel = window.ym.cancelSignIn, errorText, savedPassword = false, messenger = false, idHint, afterButton, accountLinks }: {
+export function Login({ session, onInvisible, onPin, signIn = window.ym.signIn, cancel = window.ym.cancelSignIn, errorText, savedPassword = false, messenger = false, inline = false, idHint, afterButton, accountLinks }: {
   session: Pick<SessionView, "phase" | "username" | "remember" | "autoSignIn" | "status" | "error">;
   onInvisible: (value: boolean) => void;
   onPin?: () => void;
@@ -335,6 +339,7 @@ export function Login({ session, onInvisible, onPin, signIn = window.ym.signIn, 
   errorText?: string;
   savedPassword?: boolean;
   messenger?: boolean;
+  inline?: boolean;
   idHint?: string;
   afterButton?: ReactNode;
   accountLinks?: ReactNode;
@@ -350,13 +355,14 @@ export function Login({ session, onInvisible, onPin, signIn = window.ym.signIn, 
   const canUseSaved = savedPassword && !!session.username && id.trim().toLowerCase() === session.username.toLowerCase();
   const connected = session.phase === "signedIn";
   const busy = session.phase === "signingIn" || connected;
+  const standaloneMessenger = messenger && !inline;
   // Các khung của login.swf (scripts/swf_to_svg.py): mặt bạc ngủ → tỉnh → đang kết nối → mặt vàng cười.
   const [awake, setAwake] = useState(false);
   useEffect(() => {
-    if (!busy || messenger) return setAwake(false);
+    if (!busy || standaloneMessenger) return setAwake(false);
     const timer = setTimeout(() => setAwake(true), 400);
     return () => clearTimeout(timer);
-  }, [busy, messenger]);
+  }, [busy, standaloneMessenger]);
   const phase = session.phase === "signedIn" ? "connected" : busy ? (awake ? "connecting" : "awaking") : "asleep";
   const submit = () => {
     if (busy) return;
@@ -376,9 +382,9 @@ export function Login({ session, onInvisible, onPin, signIn = window.ym.signIn, 
           ? t("login.connecting")
           : "");
   return (
-    <div className={messenger ? "login messenger-login" : "login"}>
+    <div className={standaloneMessenger ? "login messenger-login" : "login"}>
       <div className="login-main">
-      {messenger ? (
+      {standaloneMessenger ? (
         <div className="messenger-login-heading">
           <ProviderIcon provider="messenger" />
           <h1>{t("login.messengerTitle")}</h1>
@@ -387,7 +393,7 @@ export function Login({ session, onInvisible, onPin, signIn = window.ym.signIn, 
       <fieldset className="login-form" disabled={busy}>
         <label>
           {t(messenger ? "login.messengerId" : "login.id")}
-          <input autoFocus value={id} placeholder={messenger ? undefined : idHint ?? t("login.idHint")} onChange={(e) => setId(e.target.value)} onKeyDown={enter} />
+          <input autoFocus value={id} placeholder={idHint ?? (!messenger ? t("login.idHint") : undefined)} onChange={(e) => setId(e.target.value)} onKeyDown={enter} />
         </label>
         <label>
           {t("login.password")}
@@ -408,7 +414,7 @@ export function Login({ session, onInvisible, onPin, signIn = window.ym.signIn, 
         {/* Như Y!M: đang đăng nhập thì nút thành "Hủy". Nút là <div> nên vẫn bấm được khi fieldset bị khóa. */}
         {connected ? (
           <div className="login-btn" aria-hidden="true" />
-        ) : messenger ? (
+        ) : standaloneMessenger ? (
           <button type="button" className="login-btn messenger-login-submit" onClick={submit}>{t("login.signIn")}</button>
         ) : busy ? (
           <Slice src="theme/pushbuttons.png" n={6} states={[0, 1, 2]} m={[4, 4, 4, 11]} className="btn pushbutton login-btn" onClick={cancel}>
@@ -420,7 +426,7 @@ export function Login({ session, onInvisible, onPin, signIn = window.ym.signIn, 
           </Slice>
         )}
       </fieldset>
-      {messenger && busy && !connected && <button type="button" className="login-btn messenger-login-cancel" onClick={cancel}>{t("login.cancel")}</button>}
+      {standaloneMessenger && busy && !connected && <button type="button" className="login-btn messenger-login-cancel" onClick={cancel}>{t("login.cancel")}</button>}
       {afterButton}
       {session.status === "verify" && (
         <>
@@ -449,7 +455,7 @@ export function Login({ session, onInvisible, onPin, signIn = window.ym.signIn, 
 }
 
 // Mã PIN khôi phục lịch sử Messenger (6 số). Lưu trong vault mã hóa; app tự nhập chậm 1 giây mỗi ô khi Messenger hỏi.
-function PinDialog({ session, onClose }: { session: SessionView; onClose: () => void }) {
+export function PinDialog({ session, onClose }: { session: SessionView; onClose: () => void }) {
   const t = useT();
   const [pin, setPin] = useState("");
   const [auto, setAuto] = useState(session.hasPin ? session.autoPin : true);

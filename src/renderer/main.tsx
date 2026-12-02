@@ -11,6 +11,7 @@ import "./styles.css";
 import { WebChat } from "./web-chat.tsx";
 import { VnChat } from "./vn-chat.tsx";
 import { ZaloChat } from "./zalo-chat.tsx";
+import { ZaloAddContact } from "./zalo-add-contact.tsx";
 
 function App() {
   const { settings, skins } = useSettings();
@@ -38,7 +39,7 @@ function App() {
     <SkinContext value={settings.skin}>
       <ViewContext value={{ zoom, textSize: settings.textSize, tabbed: settings.tabbed }}>
         <LangContext value={settings.lang}>
-          {view === "im" ? <ImWindow /> : view === "messenger" ? <MessengerWindow skins={skins} /> : view === "vnChat" && provider ? <VnChat username={decodeURIComponent(provider)} /> : view === "zaloChat" ? <ZaloChat /> : webChat ? <WebChat provider={provider} /> : <HomeWindow skins={skins} />}
+          {view === "im" ? <ImWindow /> : view === "messenger" ? <MessengerWindow skins={skins} /> : view === "vnChat" && provider ? <VnChat username={decodeURIComponent(provider)} /> : view === "zaloChat" ? <ZaloChat /> : view === "zaloAddContact" ? <ZaloAddContact /> : webChat ? <WebChat provider={provider} /> : <HomeWindow skins={skins} />}
         </LangContext>
       </ViewContext>
     </SkinContext>

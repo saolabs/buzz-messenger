@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { zaloText, type ZaloMessage, type ZaloThreadView } from "../core/zalo.ts";
 import { Avatar, useAvatar } from "./buddy.tsx";
 import { Composer } from "./composer.tsx";
@@ -10,7 +10,72 @@ import { Rich, useEmoticons } from "./rich.tsx";
 import { Icon, playSound } from "./skin.tsx";
 
 const BUZZ = "BUZZ!!!";
-const isBuzz = (message: ZaloMessage) => message.kind === "text" && /^buzz!+$/i.test(message.text.trim());
+const isBuzzText = (text: string) => /^buzz!+$/i.test(text.trim());
+const isBuzz = (message: ZaloMessage) => message.kind === "text" && isBuzzText(message.text);
+
+function ZaloText({ message, emoticons }: { message: ZaloMessage; emoticons: ReturnType<typeof useEmoticons> }) {
+  return message.text.split(/(\u0001[^\u0001]+\u0001)/g).map((part, index) => {
+    const code = part.slice(1, -1);
+    const sprite = part.startsWith("\u0001") && message.emojis && Object.hasOwn(message.emojis, code) ? message.emojis[code] : undefined;
+    return sprite ? <span key={index} role="img" aria-label={zaloText(part)} className="zalo-emoji"
+      style={{ backgroundImage: `url(${JSON.stringify(sprite.source)})`, backgroundSize: sprite.size, backgroundPosition: sprite.position }} />
+      : <Rich key={index} text={zaloText(part)} emoticons={emoticons} />;
+  });
+}
+
+function ZaloMedia({ message, onView }: { message: ZaloMessage; onView: (src: string, trigger: HTMLButtonElement) => void }) {
+  const t = useT();
+  const [audio, setAudio] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const openZalo = () => window.ym.openZaloWeb();
+  const load = async () => {
+    setBusy(true);
+    setError(false);
+    try {
+      if (message.kind === "audio") {
+        const source = await window.ym.zaloAudio(message.id);
+        if (source) setAudio(source);
+        else setError(true);
+      } else if (!await window.ym.zaloDownloadFile(message.id)) setError(true);
+    } catch { setError(true); }
+    finally { setBusy(false); }
+  };
+  if (message.kind === "text") return null;
+  if (message.kind === "file" || message.kind === "audio") {
+    const voice = message.kind === "audio";
+    const name = voice ? t("im.voice.message") : message.text || t("zalo.file");
+    const details = voice ? message.audio?.duration : message.file?.size;
+    return <div className="att zalo-media">
+      <strong>{name}</strong>{details && <span className="att-note"> {details}</span>}
+      {audio ? <audio className="att-audio" src={audio} aria-label={name} controls autoPlay
+        onError={() => { setAudio(undefined); setError(true); }}
+        onPlay={event => {
+          const player = event.currentTarget;
+          player.closest(".im-history")?.querySelectorAll("audio").forEach(other => { if (other !== player) other.pause(); });
+        }} />
+        : voice ? message.audio?.canPlay && <button type="button" className="att-play" disabled={busy} onClick={() => void load()}>{t(busy ? "im.mediaLoading" : "zalo.play")}</button>
+          : message.file?.canDownload && <button type="button" className="att-play" disabled={busy} onClick={() => void load()}>{t(busy ? "im.mediaLoading" : "zalo.download")}</button>}
+      {error && <span className="att-note" role="status">{t("im.mediaError")}</span>}
+      {(error || (voice ? !message.audio?.canPlay : !message.file?.canDownload)) && <button type="button" className="att-play" onClick={openZalo}>{t("zalo.open")}</button>}
+    </div>;
+  }
+  if (message.kind === "photo" && message.images?.length) return (
+    <div className="att zalo-media">{message.images.map(src =>
+      <button key={src} type="button" className="zalo-photo-button" onClick={event => onView(src, event.currentTarget)}>
+        <img className="att-image" src={src} alt={t("zalo.photo")} referrerPolicy="no-referrer" />
+      </button>)}</div>
+  );
+  if (message.kind === "sticker" && message.sticker) {
+    const { source, width, height, frames } = message.sticker;
+    return <span role="img" aria-label={t("zalo.sticker")} className="att zalo-sticker" style={{
+      width, height, backgroundImage: `url(${JSON.stringify(source)})`,
+      backgroundSize: frames > 1 ? `${width * frames}px ${height}px` : "contain",
+      ...(frames > 1 && { "--sticker-end": `-${width * frames}px`, animation: `zalo-sticker-frames ${frames / 12}s steps(${frames}) infinite` }),
+    } as CSSProperties} />;
+  }
+  return <button type="button" className="att-play" onClick={openZalo}>{t(`zalo.${message.kind}`)}</button>;
+}
 
 // Hội thoại đọc từ trang chat.zalo.me mà main đang mở ẩn; gửi cũng đi qua ô soạn của trang đó.
 export function ZaloChat() {
@@ -19,7 +84,10 @@ export function ZaloChat() {
   const zoomItems = useZoomItems();
   const [view, setView] = useState<ZaloThreadView>({});
   const [error, setError] = useState<string>();
+  const [sending, setSending] = useState(false);
+  const sendInFlight = useRef(false);
   const [shaking, setShaking] = useState(false);
+  const [photo, setPhoto] = useState<{ src: string; trigger: HTMLButtonElement }>();
   const history = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const seen = useRef<Set<string>>(undefined);
@@ -57,12 +125,29 @@ export function ZaloChat() {
   }, [view.thread]);
 
   const send = async (text: string) => {
+    if (sendInFlight.current || !view.thread) return false;
+    sendInFlight.current = true;
+    setSending(true);
     setError(undefined);
-    const result = await window.ym.zaloSend(isBuzz({ kind: "text", text } as ZaloMessage) ? BUZZ : text);
-    if (result.ok) { pinned.current = true; if (/^buzz!+$/i.test(text.trim())) shake(); return true; }
-    setError(t(`zalo.send.${result.error ?? "unavailable"}`));
-    // Chưa chắc đã gửi hay chưa thì không giữ chữ, tránh bấm Gửi lần nữa thành tin trùng.
-    return result.error === "unconfirmed";
+    const buzz = isBuzzText(text);
+    try {
+      const result = await window.ym.zaloSend(buzz ? BUZZ : text);
+      if (result.ok) {
+        pinned.current = true;
+        if (history.current) history.current.scrollTop = history.current.scrollHeight;
+        if (buzz) shake();
+        return true;
+      }
+      setError(t(`zalo.send.${result.error ?? "unavailable"}`));
+      // Chưa chắc đã gửi hay chưa thì không giữ chữ, tránh bấm Gửi lần nữa thành tin trùng.
+      return result.error === "unconfirmed";
+    } catch {
+      setError(t("zalo.send.unavailable"));
+      return false;
+    } finally {
+      sendInFlight.current = false;
+      setSending(false);
+    }
   };
 
   const avatar = useAvatar(view.thread?.avatar);
@@ -71,7 +156,7 @@ export function ZaloChat() {
     { label: t("menu.conversation"), items: [{ label: t("zalo.open"), onClick: () => window.ym.openZaloWeb() }, { label: t("menu.closeWindow"), onClick: () => window.ym.close() }] },
     { label: t("menu.edit"), items: [{ label: t("menu.copy"), onClick: () => document.execCommand("copy") }, { label: t("menu.selectAll"), onClick: () => document.execCommand("selectAll") }] },
     { label: t("menu.view"), items: [...zoomItems] },
-    { label: t("menu.actions"), items: [{ label: t("menu.buzz"), disabled: !view.thread, onClick: () => void send(BUZZ) }] },
+    { label: t("menu.actions"), items: [{ label: t("menu.buzz"), disabled: !view.thread || sending, onClick: () => void send(BUZZ) }] },
     { label: t("menu.help"), items: [{ label: t("menu.about"), onClick: () => window.ym.showAbout() }] },
   ];
 
@@ -98,21 +183,24 @@ export function ZaloChat() {
                   <div className="line" title={message.time}>
                     <span className={`who ${message.mine ? "me" : "them"}`}>{message.mine ? t("im.you") : message.sender ?? name}</span>:{" "}
                     {isBuzz(message) ? <span className="buzz">{BUZZ}</span> : <>
-                      {message.image && (message.kind === "sticker" || message.kind === "photo")
-                        ? <img className="att-image" src={message.image} alt={t(`zalo.${message.kind}`)} style={{ maxWidth: message.kind === "sticker" ? 120 : 240 }} onClick={() => window.ym.openZaloWeb()} />
-                        : message.kind !== "text" && <button className="att-play" onClick={() => window.ym.openZaloWeb()}>{t(`zalo.${message.kind}`)}</button>}{" "}
-                      <Rich text={zaloText(message.text)} emoticons={emoticons} />
+                      <ZaloMedia message={message} onView={(src, trigger) => setPhoto({ src, trigger })} />
+                      {message.kind !== "file" && <ZaloText message={message} emoticons={emoticons} />}
                     </>}
                   </div>
                 </div>
               ))}
-              {error && <div className="send-error" role="alert">{error}</div>}
             </div>
-            <Composer contactId={view.thread?.id} disabled={!view.thread} onSend={send} textOnly maxLength={3000} />
+            {error && <div className="composer-error send-error" role="alert">{error}</div>}
+            <Composer contactId={view.thread?.id} disabled={!view.thread || sending} onSend={send} textOnly maxLength={3000} />
           </div>
           <DisplayImages them={<Avatar src={avatar} size={96} />} me={<Avatar src={myAvatar} size={48} />} />
         </div>
         <div className="im-statusbar"><span className="grow" /><Icon src="images/resize_ctrl.png" w={16} h={16} /></div>
+        {photo && <button type="button" className="viewer zalo-viewer" autoFocus aria-label={t("im.closeImage")}
+          onClick={() => { setPhoto(undefined); photo.trigger.focus(); }}
+          onKeyDown={event => { if (event.key === "Escape") event.currentTarget.click(); }}>
+          <img src={photo.src} alt={t("zalo.photo")} referrerPolicy="no-referrer" />
+        </button>}
       </Frame>
     </div>
   );

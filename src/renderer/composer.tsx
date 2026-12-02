@@ -35,7 +35,6 @@ export function Composer({ contactId, disabled, onSend, onAudible, onImage, text
   queue.current = files;
   useEffect(() => {
     alive.current = true;
-    input.current?.focus();
     const prevent = (e: DragEvent) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); };
     window.addEventListener("dragover", prevent); window.addEventListener("drop", prevent);
     return () => {
@@ -45,6 +44,7 @@ export function Composer({ contactId, disabled, onSend, onAudible, onImage, text
       for (const f of queue.current) if (f.preview) URL.revokeObjectURL(f.preview);
     };
   }, []);
+  useEffect(() => { if (contactId && !disabled) input.current?.focus(); }, [contactId, disabled]);
   useEffect(() => { localStorage.setItem("buzz.composerFont", JSON.stringify(font)); }, [font]);
   const remove = (id: string) => {
     const file = queue.current.find(f => f.id === id);

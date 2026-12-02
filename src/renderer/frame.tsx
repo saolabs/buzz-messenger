@@ -35,7 +35,7 @@ function useActive() {
   return active;
 }
 
-function WindowButtons({ onSkinButton }: { onSkinButton?: () => void }) {
+function WindowButtons({ onSkinButton, closeOnly }: { onSkinButton?: () => void; closeOnly?: boolean }) {
   const t = useT();
   // min/max/close.png: 5 trạng thái 21×21 (thường/hover/nhấn/tắt/không active)
   return (
@@ -46,12 +46,12 @@ function WindowButtons({ onSkinButton }: { onSkinButton?: () => void }) {
           <span />
         </button>
       )}
-      <button className="hot" onClick={() => window.ym.minimize()} title={t("win.minimize")}>
+      {!closeOnly && <><button className="hot" onClick={() => window.ym.minimize()} title={t("win.minimize")}>
         <Icon src="theme/min.png" n={5} states={[0, 1, 2]} w={21} h={21} />
       </button>
       <button className="hot" onClick={() => window.ym.maximize()} title={t("win.maximize")}>
         <Icon src="theme/max.png" n={5} states={[0, 1, 2]} w={21} h={21} />
-      </button>
+      </button></>}
       <button className="hot" onClick={() => window.ym.close()} title={t("win.close")}>
         <Icon src="theme/close.png" n={5} states={[0, 1, 2]} w={21} h={21} />
       </button>
@@ -137,10 +137,12 @@ export function Frame({
   icon,
   menus,
   onSkinButton,
+  closeOnly,
   children,
 }: {
   onSkinButton?: () => void;
   main?: boolean;
+  closeOnly?: boolean;
   title?: string;
   icon?: ReactNode;
   menus: Menu[];
@@ -162,7 +164,7 @@ export function Frame({
               <span className="title-text">{title}</span>
             </>
           )}
-          <WindowButtons onSkinButton={onSkinButton} />
+          <WindowButtons onSkinButton={onSkinButton} closeOnly={closeOnly} />
         </div>
         {main && <MenuBar menus={menus} main />}
       </Slice>

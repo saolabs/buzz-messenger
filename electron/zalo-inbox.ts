@@ -18,13 +18,24 @@ function waitForInboxChange(previous: string, rowsSelector: string): Promise<str
     if (!nav || !document.querySelector("input#contact-search-input")) return null;
     const profile = nav.querySelector(".nav__tabs__zalo #avatar") ?? nav.querySelector(".nav__tabs__zalo");
     const name = profile?.getAttribute("title")?.trim() || profile?.querySelector("[title]")?.getAttribute("title")?.trim();
+    const selected = document.querySelector("#conversationListId .conv-item.selected")?.closest("[anim-data-id]");
+    const header = document.querySelector("#chatViewContainer header");
+    const headerName = header?.querySelector(".header-title")?.textContent?.replace(/\s+/g, " ").trim();
+    const hasOnlineBadge = (scope: Element | null | undefined) => {
+      const badge = scope?.querySelector(".zavatar-online");
+      return !!badge && !badge.closest("[hidden], [aria-hidden='true']") && getComputedStyle(badge).display !== "none";
+    };
+    const headerOnline = hasOnlineBadge(header?.querySelector("#ava_chat_box_view"));
     const contacts = Array.from(document.querySelectorAll(rowsSelector)).flatMap(row => {
       const id = row.getAttribute("anim-data-id");
       const name = row.querySelector(".conv-item-title__name")?.textContent.trim();
       if (!id || !name) return [];
       const message = row.querySelector(".conv-message") ?? row.querySelector(".conv-item-body__main");
       const preview = message?.textContent.replace(/\s+/g, " ").trim();
-      return [{ id, name, status: "offline", avatar: avatarOf(row.querySelector(".conv-item__avatar")),
+      const avatar = row.querySelector(".conv-item__avatar");
+      const online = hasOnlineBadge(avatar)
+        || (row === selected && headerOnline && headerName === name.replace(/\s+/g, " "));
+      return [{ id, name, status: online ? "online" : "unknown", avatar: avatarOf(avatar),
         unread: !!row.querySelector(".conv-action__unread-v2, .conv-action__unread, .conv-message.unread"), preview }];
     });
     return JSON.stringify({ name, avatar: avatarOf(profile), contacts });
@@ -46,7 +57,7 @@ function waitForInboxChange(previous: string, rowsSelector: string): Promise<str
       resolve(snapshot);
     };
     observer.observe(document.body, { childList: true, subtree: true, characterData: true,
-      attributes: true, attributeFilter: ["src", "srcset", "title", "class", "anim-data-id"] });
+      attributes: true, attributeFilter: ["src", "srcset", "title", "class", "anim-data-id", "hidden", "aria-hidden"] });
     if (!previous) deadline = setTimeout(() => finish(readInbox()), 15000);
     check();
   });

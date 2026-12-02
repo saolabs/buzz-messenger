@@ -135,12 +135,14 @@ app.whenReady().then(async () => {
     assert.ok(messengerRequests.includes('/messages/'), 'the saved cookie was checked in the background');
     assert.ok(!messengerRequests.includes('/submit-fixture'), 'background restoration does not submit saved credentials');
     assert.ok(BrowserWindow.getAllWindows().filter(win => win !== buddy).every(win => !win.isVisible()));
+    const startupLogin = () => buddy.webContents.executeJavaScript(`!!document.querySelector('.login-providers .provider-bar') && !document.querySelector('.provider-tabs')`);
+    assert.equal(await startupLogin(), true);
     await clickProvider('Messenger');
     const messenger = await waitFor(() => messengerWindows()[0]);
-    await waitFor(() => messenger.webContents.executeJavaScript(`!!document.querySelector('.login-form input[type=password]')`));
-    assert.equal(messenger.isVisible(), true);
+    await waitFor(() => messenger.webContents.executeJavaScript(`!!document.querySelector('.messenger-login .login-form input[type=password]')`));
+    assert.equal(await startupLogin(), true, 'the main sign-in screen stays in its original layout');
     clearTimeout(timeout);
-    console.log('EXPIRED_MESSENGER_PROMPTS_ONLY_ON_TAB_OK');
+    console.log('SIGNED_OUT_HOME_KEEPS_ORIGINAL_LOGIN_OK');
     return app.exit(0);
   }
   if (messengerFirst) {
@@ -174,9 +176,21 @@ app.whenReady().then(async () => {
     assert.ok(await buddy.webContents.executeJavaScript(`(() => {
       const panel = document.querySelector('.me-panel').getBoundingClientRect();
       const avatar = document.querySelector('.me-avatar img').getBoundingClientRect();
-      const button = document.querySelector('.profile-picker-toggle').getBoundingClientRect();
-      return panel.height === 59 && Math.abs(button.left - avatar.left) < 2 && Math.abs(button.bottom - avatar.bottom) < 2;
+      const toggle = document.querySelector('.profile-picker-toggle');
+      const button = toggle.getBoundingClientRect();
+      const style = getComputedStyle(toggle);
+      return panel.height === 59 && Math.abs(button.left - avatar.left) < 2 && Math.abs(button.bottom - avatar.bottom) < 2
+        && style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderTopColor === 'rgba(0, 0, 0, 0)';
     })()`), 'the compact profile picker sits in the avatar corner without increasing header height');
+    await buddy.webContents.executeJavaScript(`document.querySelector('.menubar-btn').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
+    await waitFor(() => buddy.webContents.executeJavaScript(`!!document.querySelector('.menubar .menu-popup')`));
+    assert.ok(await buddy.webContents.executeJavaScript(`(() => {
+      const arrow = document.querySelector('.profile-picker-arrow').getBoundingClientRect();
+      const front = document.elementFromPoint(arrow.x + arrow.width / 2, arrow.y + arrow.height / 2);
+      return document.querySelector('.menubar .menu-popup').contains(front);
+    })()`), 'the main menu covers the avatar arrow');
+    await buddy.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
+    await waitFor(() => buddy.webContents.executeJavaScript(`!document.querySelector('.menubar .menu-popup')`));
     await buddy.webContents.executeJavaScript(`document.querySelector('.profile-picker-toggle').click()`);
     assert.deepEqual(await buddy.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.profile-picker-option'), button => button.disabled)`), [true, false, false]);
     assert.ok(await buddy.webContents.executeJavaScript(`(() => {
@@ -282,25 +296,26 @@ app.whenReady().then(async () => {
   assert.equal(reopened.isVisible(), true, 'an existing session opens directly and stays visible');
 
   await clickProvider('Messenger');
-  const messenger = await waitFor(() => BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('#messenger')));
-  await waitFor(() => messenger.webContents.executeJavaScript(`!!document.querySelector('.login-form input[type=password]')`));
+  const inlineLogin = `.provider-tab-panel .login`;
+  await waitFor(() => buddy.webContents.executeJavaScript(`!!document.querySelector('${inlineLogin} input[type=password]')`));
+  assert.equal(await buddy.webContents.executeJavaScript(`document.querySelector('.provider-tabs [aria-selected=true]')?.textContent`), 'Messenger');
+  assert.equal(await buddy.webContents.executeJavaScript(`!!document.querySelector('.me-panel')`), true, 'the connected profile stays visible');
   const { width: availableWidth, height: availableHeight } = screen.getPrimaryDisplay().workAreaSize;
-  const zoom = messenger.webContents.getZoomFactor();
+  const zoom = buddy.webContents.getZoomFactor();
   const expectedSize = (w, h) => [Math.min(Math.round(w * zoom), availableWidth), Math.min(Math.round(h * zoom), availableHeight)];
   assert.deepEqual(buddy.getSize(), expectedSize(300, 640));
-  assert.deepEqual(messenger.getSize(), expectedSize(400, 540));
-  assert.equal(await messenger.webContents.executeJavaScript(`document.querySelector('.title-text').textContent`), 'Messenger');
-  assert.equal(await messenger.webContents.executeJavaScript(`document.querySelector('.login-links span').textContent`), 'Get a new Facebook account');
-  assert.ok(await messenger.webContents.executeJavaScript(`document.querySelector('.messenger-login h1').textContent === 'Sign in to Messenger'
-    && !!document.querySelector('.messenger-login-heading svg') && !document.querySelector('.login-logo')
-    && document.querySelectorAll('.login-checks input').length === 3`));
-  assert.ok(await messenger.webContents.executeJavaScript(`(() => {
-    const login = document.querySelector('.messenger-login');
-    const submit = document.querySelector('.messenger-login-submit');
+  assert.equal(messengerWindows().length, 0, 'selecting Messenger does not open a separate sign-in window');
+  assert.equal(await buddy.webContents.executeJavaScript(`document.querySelector('${inlineLogin} .login-links span').textContent`), 'Get a new Facebook account');
+  assert.ok(await buddy.webContents.executeJavaScript(`document.querySelector('${inlineLogin} .login-form > label').textContent.trim() === 'Email or phone number'
+    && document.querySelector('${inlineLogin} .login-logo')?.naturalWidth > 0
+    && document.querySelectorAll('${inlineLogin} .login-checks input').length === 3`));
+  assert.ok(await buddy.webContents.executeJavaScript(`(() => {
+    const login = document.querySelector('${inlineLogin}');
+    const submit = login.querySelector('.login-btn');
     return login.scrollWidth <= login.clientWidth && submit.getBoundingClientRect().bottom <= login.getBoundingClientRect().bottom;
-  })()`), 'the sign-in form fits the new window');
-  await messenger.webContents.executeJavaScript(`document.querySelector('button.messenger-login-submit').click()`);
-  await waitFor(() => messenger.webContents.executeJavaScript(`document.querySelector('.login-error')?.textContent.includes('Please enter')`));
+  })()`), 'the sign-in form fits the shared tab panel');
+  await buddy.webContents.executeJavaScript(`document.querySelector('${inlineLogin} .login-btn').click()`);
+  await waitFor(() => buddy.webContents.executeJavaScript(`document.querySelector('${inlineLogin} .login-error')?.textContent.includes('Please enter')`));
 
   await buddy.webContents.executeJavaScript(`window.ym.openIm('fixture')`);
   const im = await waitFor(() => BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('#im')));

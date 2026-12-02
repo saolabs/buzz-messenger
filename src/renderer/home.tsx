@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { CHAT_PROVIDER_IDS, CHAT_PROVIDERS, type ChatProvider } from "../core/chat-providers.ts";
 import type { ContactView, SignIn, Status, WebChatConnections } from "../core/types.ts";
-import { ContactList, Login, MePanel, SearchBar, SkinPicker, Updates, useContacts, useSession } from "./buddy.tsx";
+import { ContactList, Login, MePanel, PinDialog, SearchBar, SkinPicker, Updates, useContacts, useSession } from "./buddy.tsx";
 import { Frame, useZoomItems, type Menu } from "./frame.tsx";
 import { LANGS, useLang, useT, type Lang } from "./i18n.ts";
 import { ProviderIcon } from "./provider-icon.tsx";
@@ -107,7 +107,6 @@ export function HomeWindow({ skins }: { skins: string[] }) {
   const session = useVnSession();
   const messenger = useSession();
   const [webConnections, setWebConnections] = useState<WebChatConnections>({});
-  const [showVnLogin, setShowVnLogin] = useState(false);
   const [requestedFilter, setRequestedFilter] = useState<ContactFilter>();
   const [lastConnected, setLastConnected] = useState<HomeProvider>();
   const [restoring, setRestoring] = useState(true);
@@ -118,6 +117,7 @@ export function HomeWindow({ skins }: { skins: string[] }) {
   const [tab, setTab] = useState<"contacts" | "updates">("contacts");
   const [queries, setQueries] = useState<Partial<Record<ContactFilter, string>>>({});
   const [picker, setPicker] = useState(false);
+  const [pinDialog, setPinDialog] = useState(false);
   const submission = useRef(0);
   const panelId = useId();
   const signedIn = session.phase === "signedIn";
@@ -129,7 +129,10 @@ export function HomeWindow({ skins }: { skins: string[] }) {
   const fallback = lastConnected && connected[lastConnected] ? lastConnected : connectedProviders[0];
   const filter = requestedFilter === "all" || (requestedFilter && connected[requestedFilter]) ? requestedFilter : fallback;
   const visibleProfile = profileProvider && connected[profileProvider] ? profileProvider : filter === "all" ? connectedProviders[0] : filter;
-  const selectedTab = showVnLogin ? "vn360plus" : filter === "all" ? undefined : filter;
+  const loginProvider = visibleProfile && (requestedFilter === "vn360plus" || requestedFilter === "messenger") && !connected[requestedFilter]
+    ? requestedFilter : undefined;
+  const selectedTab = loginProvider ?? (filter === "all" ? undefined : filter);
+  const addContact = selectedTab === "zalo" && connected.zalo ? window.ym.openZaloAddContact : undefined;
   useEffect(() => {
     let changed = false;
     const unsubscribe = window.ym.onWebChatConnections(connections => { changed = true; setWebConnections(connections); });
@@ -145,7 +148,6 @@ export function HomeWindow({ skins }: { skins: string[] }) {
   useEffect(() => {
     if (filter && filter !== "all") setLastConnected(filter);
   }, [filter]);
-  useEffect(() => { if (signedIn) setShowVnLogin(false); }, [signedIn]);
   const signIn = async ({ username, password, remember, autoSignIn }: SignIn) => {
     if (submitting || session.error === "storage") return;
     const run = ++submission.current;
@@ -173,37 +175,32 @@ export function HomeWindow({ skins }: { skins: string[] }) {
     },
     ...(visibleProfile ? [
       { label: t("menu.view"), items: [
-        { label: t("providers.allContacts"), checked: filter === "all" && tab === "contacts", onClick: () => {
+        { label: t("providers.allContacts"), checked: !loginProvider && filter === "all" && tab === "contacts", onClick: () => {
           setRequestedFilter("all");
-          setShowVnLogin(false);
           setTab("contacts");
         } },
         { label: t(tab === "contacts" ? "tab.updates" : "tab.contacts"), onClick: () => {
-          setShowVnLogin(false);
+          setRequestedFilter(filter);
           setTab(tab === "contacts" ? "updates" : "contacts");
         } },
         "-" as const,
         ...zoomItems,
       ] },
-      { label: t("menu.contacts"), items: [{ label: t("menu.addContact"), disabled: true }, { label: t("menu.addGroup"), disabled: true }] },
+      { label: t("menu.contacts"), items: [{ label: t("menu.addContact"), disabled: !addContact, onClick: addContact }, { label: t("menu.addGroup"), disabled: true }] },
       { label: t("menu.actions"), items: [{ label: t("menu.sendIm"), disabled: true }] },
     ] : []),
     { label: t("menu.help"), items: [{ label: t("menu.about"), onClick: () => window.ym.showAbout() }] },
   ];
   const selectProvider = (provider: HomeProvider) => {
-    if (connected[provider]) {
-      setRequestedFilter(provider);
-      setShowVnLogin(false);
-      setTab("contacts");
+    if (provider === "messenger" && !visibleProfile) {
+      window.ym.openChatProvider(provider);
       return;
     }
     setRequestedFilter(provider);
-    if (provider === "vn360plus" && !signedIn) {
-      setShowVnLogin(true);
-      return;
-    }
-    setShowVnLogin(false);
-    if (provider !== "vn360plus") window.ym.openChatProvider(provider);
+    setTab("contacts");
+    setPinDialog(false);
+    if (!connected.messenger && provider === "messenger") window.ym.prepareMessengerSignIn();
+    if (!connected.zalo && provider === "zalo") window.ym.openChatProvider(provider);
   };
   const providers = (
     <div className="provider-bar" role="group" aria-label={t("providers.label")}>
@@ -271,6 +268,10 @@ export function HomeWindow({ skins }: { skins: string[] }) {
       </>}
     />
   );
+  const messengerLogin = messenger ? (
+    <Login key={messenger.username} messenger inline session={messenger} onInvisible={value => setStatus(value ? "offline" : "online")}
+      onPin={() => setPinDialog(true)} />
+  ) : <div className="login" role="status">{t("providers.loading", { service: "Messenger" })}</div>;
 
   return (
     <Frame main menus={menus} onSkinButton={() => setPicker(!picker)}>
@@ -282,10 +283,10 @@ export function HomeWindow({ skins }: { skins: string[] }) {
           <div id={panelId} className="provider-tab-panel" role={selectedTab ? "tabpanel" : "region"}
             aria-labelledby={selectedTab ? `${panelId}-${selectedTab}` : undefined} aria-label={selectedTab ? undefined : t("providers.allContacts")}>
           {signedIn && error && <div role="alert" className="login-error">{t(vnErrorKey(error))}</div>}
-          {showVnLogin && !signedIn ? vnLogin : (
+          {loginProvider === "messenger" ? messengerLogin : loginProvider === "vn360plus" ? vnLogin : (
             <>
               {filter !== "all" && directoryHeader(filter)}
-              {tab === "contacts" && <SearchBar query={query} onQuery={value => setQueries(current => ({ ...current, [filter]: value }))} />}
+              {tab === "contacts" && <SearchBar query={query} onAdd={addContact} onQuery={value => setQueries(current => ({ ...current, [filter]: value }))} />}
               {filter === "all" ? (
                 <div className="fl-box provider-directory">
                   {connectedProviders.map(provider => (
@@ -301,6 +302,7 @@ export function HomeWindow({ skins }: { skins: string[] }) {
           </div>
         </>
       ) : vnLogin}
+      {pinDialog && messenger && loginProvider === "messenger" && <PinDialog session={messenger} onClose={() => setPinDialog(false)} />}
       {picker && <SkinPicker skins={skins} onClose={() => setPicker(false)} />}
     </Frame>
   );

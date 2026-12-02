@@ -89,6 +89,11 @@ app.whenReady().then(async () => {
   if (variant === '--restore-vn') {
     await waitFor(() => home.webContents.executeJavaScript(`document.querySelector('.fl-row .name')?.textContent === 'Test Friend'`));
     assert.ok(!requests.some(request => request.method === 'POST'));
+    await home.webContents.executeJavaScript(`[...document.querySelectorAll('.provider-tabs button')].find(button => button.textContent === 'Messenger').click()`);
+    await waitFor(() => home.webContents.executeJavaScript(`document.querySelector('.provider-tabs [aria-selected=true]')?.textContent === 'Messenger'
+      && !!document.querySelector('.provider-tab-panel .login-form input[type=password]')
+      && document.querySelector('.me-name .name')?.textContent === 'Test User'`));
+    assert.ok(BrowserWindow.getAllWindows().every(win => !win.webContents.getURL().endsWith('#messenger')));
     clearTimeout(timeout);
     console.log('VN360PLUS_SAVED_SESSION_RESTORED');
     return app.exit(0);

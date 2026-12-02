@@ -1,10 +1,12 @@
-# Buzz! Messenger v0.4.0
+# Buzz! Messenger v0.5.0
 
 ## What's new
 
-- VN 360plus chat: send images. Attach, drop or paste up to 10 images; they are checked and shrunk on your computer before anything is uploaded (PNG, JPEG, GIF, WebP, up to 5 MB each; animated images up to 2 MB, kept as they are).
-- VN 360plus chat images are private: only the two friends in the conversation can open them.
-- VN 360plus chat: Audibles (Yahoo!, Hello!, BUZZ!). The sound is already in the app, so no file is uploaded.
+- Read and send Zalo messages directly in Buzz!. Open several conversations at once, with a separate draft in each window. The selected window receives live updates from the Zalo Web session.
+- View Zalo photos, play voice messages, download attached files, and see Zalo emoji and animated stickers in the chat history.
+- Use the plus button in the Zalo tab to find a contact by Vietnamese phone number and send a friend request when Zalo provides that option.
+- The contact list puts the status dot beside the name. A yellow dot indicates that Zalo reported the contact online.
+- If you’re already signed in to VN 360 Plus or Zalo, you can sign in to Messenger from its tab.
 
 ## Storage change (since 0.3.0) - please read
 
@@ -13,8 +15,11 @@
 
 ## Tiếng Việt
 
-- Chat VN 360plus gửi được ảnh: đính kèm, kéo thả hoặc dán, tối đa 10 ảnh mỗi lần; kiểm tra và thu nhỏ ngay trên máy trước khi tải lên (tối đa 5 MB, ảnh động 2 MB giữ nguyên). Ảnh chỉ hai người trong cuộc xem được.
-- Chat VN 360plus có âm thanh vui (Yahoo!, Hello!, BUZZ!), không cần tải tệp lên.
+- Đọc và gửi tin Zalo ngay trong Buzz!. Có thể mở nhiều cửa sổ hội thoại, mỗi cửa sổ giữ bản nháp riêng. Cửa sổ đang chọn nhận cập nhật trực tiếp từ phiên Zalo Web.
+- Xem ảnh, nghe tin thoại, tải tệp đính kèm và xem emoji, sticker động của Zalo trong lịch sử chat.
+- Bấm nút **+** ở tab Zalo để tìm bằng số điện thoại Việt Nam và gửi lời mời khi Zalo cho phép kết bạn.
+- Chấm trạng thái nằm cạnh tên liên hệ. Chấm vàng xuất hiện khi Zalo báo liên hệ online.
+- Khi đã đăng nhập VN 360 Plus hoặc Zalo, có thể đăng nhập Messenger ngay trong tab Messenger.
 - **Cách lưu (từ 0.3.0):** không dùng Keychain/kho khóa hệ điều hành. Khóa giải mã nằm cùng thư mục dữ liệu, ai đọc được thư mục đó thì giải mã được; đừng lưu đăng nhập trên máy dùng chung. Nâng từ 0.2.x trở xuống cần đăng nhập lại một lần.
 
 ## Verification and limits

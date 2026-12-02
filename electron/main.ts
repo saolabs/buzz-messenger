@@ -11,7 +11,7 @@ import { refuseImage } from "../src/core/vn-image.ts";
 import { showAboutWindow } from "./about.ts";
 import { CHAT_PROVIDER_IDS, CHAT_PROVIDERS, isWebChatProvider, type WebChatBounds, type WebChatProvider } from "../src/core/chat-providers.ts";
 import { WebChatWindow } from "./web-chat-window.ts";
-import type { ZaloThreadView } from "../src/core/zalo.ts";
+import { normalizeZaloPhone, type ZaloAddContactResult, type ZaloSendResult, type ZaloThreadView } from "../src/core/zalo.ts";
 import { Vn360Plus, vn360plusOrigin } from "./vn360plus.ts";
 import type { VnCredentials, VnCursor, VnImageSend, VnSend, VnSession } from "../src/core/vn360plus.ts";
 
@@ -96,6 +96,7 @@ const BASE_SIZE = {
   messenger: [400, 540, 300, 440],
   im: [540, 500, 380, 330],
   webChat: [1080, 690, 720, 490],
+  zaloAddContact: [345, 220, 300, 200],
 } as const;
 type View = keyof typeof BASE_SIZE;
 const views = new Map<BrowserWindow, View>();
@@ -109,7 +110,7 @@ function scaledSize(view: View, zoom: number) {
 // Icon "B!" (scripts/brand_logo.py + render-icon.mjs); bản đóng gói electron-builder tự gắn icon riêng từng hệ điều hành.
 const ICON = join(ROOT, "icon.png");
 
-function createWindow(view: View, inactive = false, route: string = view, showOnReady = true) {
+function createWindow(view: View, inactive = false, route: string = view, showOnReady = true, parent?: BrowserWindow) {
   const size = scaledSize(view, settings.zoom);
   const area = screen.getPrimaryDisplay().workArea;
   const win = new BrowserWindow({
@@ -117,6 +118,7 @@ function createWindow(view: View, inactive = false, route: string = view, showOn
     ...(view === "buddy" ? { x: area.x + area.width - size.width, y: area.y + Math.round((area.height - size.height) / 2) } : {}),
     ...(existsSync(ICON) ? { icon: ICON } : {}),
     frame: false,
+    ...(parent && { parent, minimizable: false, maximizable: false }),
     backgroundColor: "#f9f9f2",
     show: false,
     webPreferences: { preload: join(__dirname, "../preload/preload.js"), sandbox: true, zoomFactor: settings.zoom },
@@ -144,10 +146,30 @@ function applyZoom(from: number, to: number) {
 
 let buddyWin: BrowserWindow | null = null;
 let messengerWin: BrowserWindow | null = null;
+let zaloAddContactWin: BrowserWindow | undefined;
 let messengerStartup: Promise<void> | undefined;
 let restoringProviders = !smokeTest;
 const webChats = new Map<WebChatProvider, WebChatWindow>();
 const connectedWebChats = new Map<WebChatProvider, WebChatInbox>();
+function openZaloAddContactWindow(parent: BrowserWindow) {
+  if (zaloAddContactWin && !zaloAddContactWin.isDestroyed()) {
+    if (zaloAddContactWin.isMinimized()) zaloAddContactWin.restore();
+    zaloAddContactWin.show();
+    zaloAddContactWin.focus();
+    return;
+  }
+  const win = createWindow("zaloAddContact", false, "zaloAddContact", true, parent);
+  zaloAddContactWin = win;
+  win.setTitle(settings.lang === "vi" ? "Thêm liên hệ Zalo" : "Add Zalo contact");
+  const { x, y, width, height } = parent.getBounds();
+  const [w, h] = win.getSize();
+  const area = screen.getDisplayMatching(parent.getBounds()).workArea;
+  win.setPosition(
+    Math.max(area.x, Math.min(Math.round(x + (width - w) / 2), area.x + area.width - w)),
+    Math.max(area.y, Math.min(Math.round(y + (height - h) / 2), area.y + area.height - h)),
+  );
+  win.once("closed", () => { if (zaloAddContactWin === win) zaloAddContactWin = undefined; });
+}
 const vnChats = new Map<string, BrowserWindow>();
 
 function showHome() {
@@ -191,37 +213,108 @@ function openVnChat(username: string) {
   win.once("closed", () => { if (vnChats.get(username) === win) vnChats.delete(username); });
 }
 
-// Trang Zalo chỉ mở được một hội thoại mỗi lúc, nên chỉ có một cửa sổ chat Zalo.
-let zaloChat: { win: BrowserWindow; id: string; view: ZaloThreadView } | undefined;
+// Nhiều cửa sổ Buzz! dùng chung phiên Zalo Web. Chỉ hội thoại được chọn cập nhật trực tiếp.
+type ZaloChatWindow = { win: BrowserWindow; id: string; view: ZaloThreadView };
+type ZaloSelection = {
+  chat: ZaloChatWindow;
+  web: WebChatWindow;
+  live: boolean;
+  ready: Promise<boolean>;
+  resolve: (ready: boolean) => void;
+};
+const zaloChats = new Map<number, ZaloChatWindow>();
+let activeZalo: ZaloSelection | undefined;
+let pendingZaloFocus: ZaloChatWindow | undefined;
+let zaloActionInProgress = false;
 
-function openZaloChat(id: string) {
-  if (zaloChat && !zaloChat.win.isDestroyed() && zaloChat.id === id) {
-    if (zaloChat.win.isMinimized()) zaloChat.win.restore();
-    zaloChat.win.show();
-    zaloChat.win.focus();
-    return;
-  }
-  const previous = zaloChat;
+function selectZaloChat(chat: ZaloChatWindow) {
+  if (chat.win.isDestroyed()) return;
   openWebChat("zalo", false);
-  const chat = webChats.get("zalo")!;
-  const win = createWindow("im", false, `zaloChat/${encodeURIComponent(id)}`);
-  win.setTitle("Zalo");
-  const state = { win, id, view: {} as ZaloThreadView };
-  zaloChat = state;
-  previous?.win.close();
-  win.once("closed", () => {
-    if (zaloChat !== state) return;
-    zaloChat = undefined;
-    if (!chat.window.isDestroyed()) chat.closeThread();
+  const web = webChats.get("zalo")!;
+  if (activeZalo?.chat === chat && activeZalo.web === web) return activeZalo;
+  activeZalo?.resolve(false);
+  let resolve!: (ready: boolean) => void;
+  const ready = new Promise<boolean>(done => { resolve = done; });
+  const selection: ZaloSelection = { chat, web, live: false, ready, resolve };
+  activeZalo = selection;
+  void web.watchThread(chat.id, view => {
+    if (activeZalo !== selection) return;
+    selection.live = !!view.thread;
+    selection.resolve(selection.live);
+    if (chat.win.isDestroyed()) return;
+    // Giữ lịch sử đã đọc nếu mất kết nối khi quay lại cửa sổ.
+    chat.view = { thread: view.thread ?? chat.view.thread, error: view.error };
+    chat.win.webContents.send("zalo:thread", chat.view);
   });
-  void chat.watchThread(id, view => {
-    state.view = view;
-    if (!win.isDestroyed()) win.webContents.send("zalo:thread", view);
+  return selection;
+}
+
+function focusZaloChat(chat: ZaloChatWindow) {
+  if (zaloActionInProgress) pendingZaloFocus = chat;
+  else selectZaloChat(chat);
+}
+
+function closeZaloSelection() {
+  const selection = activeZalo;
+  activeZalo = undefined;
+  selection?.resolve(false);
+  if (selection && !selection.web.window.isDestroyed()) selection.web.closeThread();
+}
+
+async function runExclusiveZaloAction<T>(fallback: T, action: () => T | Promise<T>): Promise<T> {
+  if (zaloActionInProgress) return fallback;
+  zaloActionInProgress = true;
+  try {
+    return await action();
+  } finally {
+    zaloActionInProgress = false;
+    const next = pendingZaloFocus;
+    pendingZaloFocus = undefined;
+    if (next && !next.win.isDestroyed()) selectZaloChat(next);
+    else if (activeZalo?.chat.win.isDestroyed()) closeZaloSelection();
+  }
+}
+
+function runZaloAction<T>(chat: ZaloChatWindow, fallback: T, action: (web: WebChatWindow) => T | Promise<T>): Promise<T> {
+  return runExclusiveZaloAction(fallback, async () => {
+    const selection = selectZaloChat(chat);
+    if (!selection || (!selection.live && !await selection.ready) || activeZalo !== selection || chat.win.isDestroyed()) return fallback;
+    return action(selection.web);
   });
 }
 
+function openZaloChat(id: string) {
+  const existing = [...zaloChats.values()].find(chat => chat.id === id);
+  if (existing) {
+    if (existing.win.isMinimized()) existing.win.restore();
+    existing.win.show();
+    existing.win.focus();
+    focusZaloChat(existing);
+    return;
+  }
+  const win = createWindow("im", false, `zaloChat/${encodeURIComponent(id)}`);
+  win.setTitle("Zalo");
+  const previous = [...zaloChats.values()].at(-1)?.win;
+  if (previous) {
+    const { x, y } = previous.getBounds();
+    const area = screen.getDisplayMatching(previous.getBounds()).workArea;
+    win.setPosition(Math.min(x + 24, area.x + area.width - 120), Math.min(y + 24, area.y + area.height - 90));
+  }
+  const state: ZaloChatWindow = { win, id, view: {} };
+  const windowId = win.id;
+  zaloChats.set(windowId, state);
+  win.on("focus", () => focusZaloChat(state));
+  win.once("closed", () => {
+    zaloChats.delete(windowId);
+    if (pendingZaloFocus === state) pendingZaloFocus = undefined;
+    if (activeZalo?.chat === state && !zaloActionInProgress) closeZaloSelection();
+  });
+  focusZaloChat(state);
+}
+
 function zaloChatFor(e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) {
-  return zaloChat && !zaloChat.win.isDestroyed() && zaloChat.win.webContents === e.sender && e.senderFrame === e.sender.mainFrame ? zaloChat : undefined;
+  const win = BrowserWindow.fromWebContents(e.sender);
+  if (win && e.sender === win.webContents && e.senderFrame === e.sender.mainFrame) return zaloChats.get(win.id);
 }
 
 function openWebChat(provider: WebChatProvider, show = true, checked?: () => void) {
@@ -257,6 +350,7 @@ function openWebChat(provider: WebChatProvider, show = true, checked?: () => voi
   webChats.set(provider, chat);
   win.once("closed", () => {
     webChats.delete(provider);
+    if (activeZalo?.web === chat) closeZaloSelection();
     checked?.();
   });
 }
@@ -404,14 +498,38 @@ ipcMain.on("web-chat:open-contact", (e, provider: unknown, id: unknown) => {
   openZaloChat(id);
 });
 ipcMain.handle("zalo:thread", e => zaloChatFor(e)?.view ?? {});
+ipcMain.on("zalo:open-add-contact", e => {
+  if (isHomeSender(e) && buddyWin && connectedWebChats.has("zalo")) openZaloAddContactWindow(buddyWin);
+});
+ipcMain.handle("zalo:add-contact", (e, phone: unknown): Promise<ZaloAddContactResult> | ZaloAddContactResult => {
+  if (!isZaloAddContactSender(e) || !connectedWebChats.has("zalo")) return "unavailable";
+  const number = typeof phone === "string" && normalizeZaloPhone(phone);
+  if (!number) return "invalid";
+  const web = webChats.get("zalo");
+  if (!web || web.window.isDestroyed()) return "unavailable";
+  return runExclusiveZaloAction<ZaloAddContactResult>("busy", () => web.addContact(number));
+});
+ipcMain.on("zalo:show-add-contact-web", e => {
+  if (isZaloAddContactSender(e)) openWebChat("zalo");
+});
+ipcMain.handle("zalo:audio", (e, messageId: unknown) => {
+  const chat = zaloChatFor(e);
+  if (chat && typeof messageId === "string" && messageId.length <= 256) return runZaloAction(chat, undefined, web => web.audio(chat.id, messageId));
+});
+ipcMain.handle("zalo:download-file", (e, messageId: unknown) => {
+  const chat = zaloChatFor(e);
+  if (!chat || typeof messageId !== "string" || messageId.length > 256) return false;
+  return runZaloAction(chat, false, web => web.downloadFile(chat.id, messageId));
+});
 ipcMain.handle("zalo:send", (e, text: unknown) => {
   const chat = zaloChatFor(e);
   if (!chat || typeof text !== "string" || !text.trim() || text.length > 3000) return { ok: false, error: "unavailable" };
-  return webChats.get("zalo")?.send(chat.id, text.trim()) ?? { ok: false, error: "unavailable" };
+  return runZaloAction<ZaloSendResult>(chat, { ok: false, error: "unavailable" }, web => web.send(chat.id, text.trim()));
 });
 ipcMain.on("zalo:openWeb", e => {
   const chat = zaloChatFor(e);
   if (!chat) return;
+  focusZaloChat(chat);
   openWebChat("zalo");
 });
 
@@ -430,11 +548,17 @@ const messengerStorageFailure: SessionView = {
   phase: "signedOut", username: "", remember: false, autoSignIn: false, hasPin: false, autoPin: false, error: "vault",
 };
 ipcMain.handle("ym:session", () => service?.sessionView() ?? (messengerStorageError ? messengerStorageFailure : null));
+ipcMain.on("ym:prepareSignIn", e => {
+  if (isHomeSender(e) && buddyWin) void startMessenger(buddyWin);
+});
 ipcMain.on("ym:signIn", (e, input: SignIn) => {
-  if (isMessengerSender(e) && typeof input?.username === "string" && typeof input.password === "string") { uploads.clear(); void service?.signIn(input); }
+  if ((isMessengerSender(e) || isHomeSender(e)) && typeof input?.username === "string" && typeof input.password === "string") {
+    uploads.clear();
+    void service?.signIn(input);
+  }
 });
 ipcMain.on("ym:signOut", (e) => { if (isMessengerSender(e)) { uploads.clear(); void service?.signOut(); } });
-ipcMain.on("ym:cancelSignIn", (e) => { if (isMessengerSender(e)) { uploads.clear(); void service?.cancelSignIn(); } });
+ipcMain.on("ym:cancelSignIn", (e) => { if (isMessengerSender(e) || isHomeSender(e)) { uploads.clear(); void service?.cancelSignIn(); } });
 ipcMain.on("ym:setDisplayName", (_e, name: string) => typeof name === "string" && void service?.setDisplayName(name));
 ipcMain.on("ym:showMessenger", () => service?.showMessenger());
 ipcMain.on("ym:openInMessenger", (_e, id: string) => typeof id === "string" && service?.openInMessenger(id));
@@ -464,6 +588,9 @@ ipcMain.handle("ym:openGroupMember", async (e, id: unknown, memberId: unknown) =
 type IpcSender = Electron.IpcMainEvent | Electron.IpcMainInvokeEvent;
 function isHomeSender(e: IpcSender) {
   return e.senderFrame === e.sender.mainFrame && buddyWin?.webContents === e.sender;
+}
+function isZaloAddContactSender(e: IpcSender) {
+  return e.senderFrame === e.sender.mainFrame && zaloAddContactWin?.webContents === e.sender;
 }
 function isMessengerSender(e: IpcSender) {
   return e.senderFrame === e.sender.mainFrame && messengerWin?.webContents === e.sender;

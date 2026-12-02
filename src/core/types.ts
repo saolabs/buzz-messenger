@@ -1,4 +1,4 @@
-import type { ZaloSendResult, ZaloThreadView } from "./zalo.ts";
+import type { ZaloAddContactResult, ZaloSendResult, ZaloThreadView } from "./zalo.ts";
 import type { ChatProvider, WebChatBounds, WebChatProvider, WebChatStatus } from "./chat-providers.ts";
 import type { FileSendResult, StagedFile } from "./uploads.ts";
 import type { VnCredentials, VnCursor, VnMessage, VnSavedSignIn, VnImageSend, VnSend, VnSession } from "./vn360plus.ts";
@@ -145,7 +145,7 @@ export type ContactView = {
   memberCount?: number;
   searchResult?: boolean;
   name: string;
-  status: Status;
+  status: Status | "unknown";
   avatar?: string;
   preview?: string;
   unread: boolean;
@@ -205,7 +205,12 @@ export type Bridge = {
   onWebChatConnections(cb: (connections: WebChatConnections) => void): () => void;
   openWebChatContact(provider: WebChatProvider, id: string): void;
   zaloThread(): Promise<ZaloThreadView>;
+  openZaloAddContact(): void;
+  zaloAddContact(phone: string): Promise<ZaloAddContactResult>;
+  showZaloAddContactWeb(): void;
   onZaloThread(cb: (view: ZaloThreadView) => void): () => void;
+  zaloAudio(messageId: string): Promise<string | undefined>;
+  zaloDownloadFile(messageId: string): Promise<boolean>;
   zaloSend(text: string): Promise<ZaloSendResult>;
   openZaloWeb(): void;
   vnSession(): Promise<VnSession>;
@@ -227,6 +232,7 @@ export type Bridge = {
   onSettings(cb: (settings: Settings) => void): () => void;
   // Messenger thật
   session(): Promise<SessionView | null>;
+  prepareMessengerSignIn(): void;
   onSession(cb: (s: SessionView) => void): () => void;
   signIn(input: SignIn): void;
   signOut(): void;

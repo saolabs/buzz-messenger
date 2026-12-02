@@ -2,8 +2,9 @@ import { session, shell, WebContentsView, type BrowserWindow } from "electron";
 import { allowsWebChatSignInRedirect, allowsWebChatUrl, CHAT_PROVIDERS, type WebChatBounds, type WebChatProvider, type WebChatStatus } from "../src/core/chat-providers.ts";
 import type { WebChatInbox } from "../src/core/types.ts";
 import { zaloInboxProbe, ZALO_ROWS } from "./zalo-inbox.ts";
-import { composerProbe, focusProbe, thumbnailProbe, threadProbe } from "./zalo-thread.ts";
-import type { ZaloSendResult, ZaloThread, ZaloThreadView } from "../src/core/zalo.ts";
+import { zaloAddContactProbe } from "./zalo-add-contact.ts";
+import { audioProbe, composerProbe, downloadProbe, focusProbe, readThreadProbe, submitGuardProbe, thumbnailProbe, threadProbe, type ComposerState, type ZaloPageThread } from "./zalo-thread.ts";
+import { normalizeZaloText, zaloText, type ZaloAddContactResult, type ZaloSendResult, type ZaloThread, type ZaloThreadView } from "../src/core/zalo.ts";
 
 export class WebChatWindow {
   private readonly view: WebContentsView;
@@ -13,7 +14,7 @@ export class WebChatWindow {
   private pendingContactId?: string;
   private watch = 0;
   private sending = false;
-  private thread?: ZaloThread;
+  private thread?: ZaloPageThread;
   private readonly thumbnails = new Map<string, string>();
 
   static profile(provider: WebChatProvider) {
@@ -116,6 +117,12 @@ export class WebChatWindow {
     void shell.openExternal(this.url).catch(() => undefined);
   }
 
+  async addContact(phone: string): Promise<ZaloAddContactResult> {
+    const wc = this.view.webContents;
+    if (!this.inboxReady || wc.isDestroyed() || !wc.getURL().startsWith(this.url)) return "unavailable";
+    return wc.executeJavaScriptInIsolatedWorld(1001, [{ code: zaloAddContactProbe(phone) }]).catch(() => "unavailable");
+  }
+
   openContact(id: string) {
     if (!this.inboxReady) {
       this.pendingContactId = id;
@@ -133,6 +140,7 @@ export class WebChatWindow {
     const current = ++this.watch;
     const wc = this.view.webContents;
     this.thread = undefined;
+    this.thumbnails.clear();
     this.openContact(id);
     let previous = "";
     while (current === this.watch && !wc.isDestroyed()) {
@@ -141,7 +149,7 @@ export class WebChatWindow {
       if (current !== this.watch) return;
       if (typeof snapshot === "string") {
         previous = snapshot;
-        this.thread = JSON.parse(snapshot) as ZaloThread;
+        this.thread = JSON.parse(snapshot) as ZaloPageThread;
         onChange({ thread: this.withThumbnails(this.thread) });
         void this.loadThumbnails(current, this.thread, onChange);
         continue;
@@ -154,27 +162,51 @@ export class WebChatWindow {
     }
   }
 
-  private withThumbnails(thread: ZaloThread): ZaloThread {
-    // Địa chỉ blob: chỉ có nghĩa trong trang Zalo nên không đưa sang giao diện.
-    return { ...thread, messages: thread.messages.map(({ photo, ...message }) =>
-      photo && this.thumbnails.get(photo) ? { ...message, image: this.thumbnails.get(photo) } : message) };
+  private withThumbnails(thread: ZaloPageThread): ZaloThread {
+    return { ...thread, messages: thread.messages.map(({ photoSources, audioSource: _audio, ...message }) => {
+      const images = photoSources?.flatMap(source => {
+        const image = source.startsWith("blob:") ? this.thumbnails.get(source) : source;
+        return image ? [image] : [];
+      });
+      return images?.length ? { ...message, images } : message;
+    }) };
   }
 
-  private async loadThumbnails(current: number, thread: ZaloThread, onChange: (view: ZaloThreadView) => void) {
+  private async loadThumbnails(current: number, thread: ZaloPageThread, onChange: (view: ZaloThreadView) => void) {
     const wc = this.view.webContents;
-    const missing = thread.messages.flatMap(message => message.photo && !this.thumbnails.has(message.photo) ? [message.photo] : []).slice(-12);
-    for (const src of missing) {
-      this.thumbnails.set(src, "");
+    const sources = new Set(thread.messages.flatMap(message => message.photoSources?.filter(src => src.startsWith("blob:")) ?? []));
+    for (const src of this.thumbnails.keys()) if (!sources.has(src)) this.thumbnails.delete(src);
+    const missing = [...sources].filter(src => !this.thumbnails.has(src));
+    for (const src of missing) this.thumbnails.set(src, "");
+    const notify = () => { if (current === this.watch && this.thread) onChange({ thread: this.withThumbnails(this.thread) }); };
+    for (const [index, src] of missing.entries()) {
+      if (current !== this.watch || wc.isDestroyed()) return;
+      if (!this.thumbnails.has(src)) continue;
       const thumb = await wc.executeJavaScriptInIsolatedWorld(1001, [{ code: thumbnailProbe(src) }]).catch(() => "");
       if (current !== this.watch || wc.isDestroyed()) return;
-      if (typeof thumb === "string" && thumb) this.thumbnails.set(src, thumb); else this.thumbnails.delete(src);
+      if (this.thumbnails.has(src) && typeof thumb === "string" && thumb) this.thumbnails.set(src, thumb);
+      if ((index + 1) % 4 === 0 || index === missing.length - 1) notify();
     }
-    if (missing.length && current === this.watch && this.thread) onChange({ thread: this.withThumbnails(this.thread) });
+  }
+
+  async audio(id: string, messageId: string): Promise<string | undefined> {
+    const wc = this.view.webContents;
+    if (this.thread?.id !== id || wc.isDestroyed()) return;
+    const current = this.watch;
+    const data: unknown = await wc.executeJavaScriptInIsolatedWorld(1001, [{ code: audioProbe(id, messageId) }]).catch(() => undefined);
+    if (current === this.watch && typeof data === "string" && data.startsWith("data:audio/")) return data;
+  }
+
+  async downloadFile(id: string, messageId: string): Promise<boolean> {
+    const wc = this.view.webContents;
+    if (this.thread?.id !== id || wc.isDestroyed()) return false;
+    return true === await wc.executeJavaScriptInIsolatedWorld(1001, [{ code: downloadProbe(id, messageId) }]).catch(() => false);
   }
 
   /** Thôi theo dõi. Tải lại trang để Zalo không tự đánh dấu đã đọc tin đến sau khi cửa sổ chat đã đóng. */
   closeThread() {
     this.watch++;
+    this.pendingContactId = undefined;
     this.thread = undefined;
     this.thumbnails.clear();
     if (!this.view.webContents.isDestroyed()) this.load();
@@ -184,49 +216,67 @@ export class WebChatWindow {
     const wc = this.view.webContents;
     if (this.sending || this.thread?.id !== id || wc.isDestroyed()) return { ok: false, error: "unavailable" };
     this.sending = true;
-    const composer = async () => await wc.executeJavaScriptInIsolatedWorld(1001, [{ code: composerProbe(id) }]) as { text: string; x: number; y: number; focused: boolean } | null;
-    const compact = (value: string) => value.replace(/[\s\u200b]/g, "");
+    const current = this.watch;
+    const probe = <T,>(code: string): Promise<T> => wc.executeJavaScriptInIsolatedWorld(1001, [{ code }]);
+    const composer = () => probe<ComposerState | null>(composerProbe(id));
+    const expected = normalizeZaloText(text);
     const pause = () => new Promise(resolve => setTimeout(resolve, 100));
     let submitted = false;
+    let attached = false;
+    const command = async (method: string, params: object) => {
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([wc.debugger.sendCommand(method, params),
+          new Promise<never>((_resolve, reject) => { deadline = setTimeout(() => reject(new Error("timeout")), 5000); })]);
+      } finally { clearTimeout(deadline); }
+    };
+    const enter = async (modifiers: number) => {
+      const key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers };
+      await command("Input.dispatchKeyEvent", { ...key, type: "keyDown", text: "\r" });
+      await command("Input.dispatchKeyEvent", { ...key, type: "keyUp" });
+    };
     try {
       const empty = await composer();
-      if (!empty) return { ok: false, error: "unavailable" };
+      if (!empty || current !== this.watch || wc.debugger.isAttached()) return { ok: false, error: "unavailable" };
       // Đang có chữ gõ dở trên trang Zalo: không đè lên.
-      if (compact(empty.text)) return { ok: false, error: "draft" };
-      if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
-      // Lệnh nào treo (cửa sổ ẩn không phản hồi) thì dừng hẳn thay vì chờ mãi.
-      const command = (method: string, params: object) => Promise.race([wc.debugger.sendCommand(method, params),
-        new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error("timeout")), 5000))]);
+      if (normalizeZaloText(empty.text).replace(/\u200b/g, "")) return { ok: false, error: "draft" };
+      wc.debugger.attach("1.3");
+      attached = true;
       await command("Emulation.setFocusEmulationEnabled", { enabled: true });
-      await wc.executeJavaScriptInIsolatedWorld(1001, [{ code: focusProbe }]);
-      await pause();
-      if (!(await composer())?.focused) {
-        for (const type of ["mousePressed", "mouseReleased"]) await command("Input.dispatchMouseEvent", { type, x: empty.x, y: empty.y, button: "left", clickCount: 1 });
-        await pause();
+      await probe(focusProbe(id));
+      const target = await composer();
+      if (!target || current !== this.watch) return { ok: false, error: "unavailable" };
+      if (!target.focused && target.point) {
+        for (const type of ["mousePressed", "mouseReleased"]) await command("Input.dispatchMouseEvent", { type, ...target.point, button: "left", clickCount: 1 });
       }
-      const lines = text.split("\n");
-      for (const [index, line] of lines.entries()) {
-        // Shift+Enter xuống dòng; Enter trơn sẽ gửi mất nửa tin.
-        if (index) for (const type of ["keyDown", "keyUp"]) await command("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 8, ...(type === "keyDown" ? { text: "\r" } : {}) });
+      const focused = await composer();
+      if (!focused?.focused || current !== this.watch) return { ok: false, error: "unavailable" };
+      if (normalizeZaloText(focused.text).replace(/\u200b/g, "")) return { ok: false, error: "draft" };
+      for (const [index, line] of expected.split("\n").entries()) {
+        if (current !== this.watch || !(await composer())?.focused) return { ok: false, error: "unavailable" };
+        // Zalo dùng Shift+Enter để chèn ngắt dòng trong cùng một tin.
+        if (index) await enter(8);
         if (line) await command("Input.insertText", { text: line });
       }
-      await pause();
-      const typed = await composer();
-      if (!typed || compact(typed.text) !== compact(text)) return { ok: false, error: "unavailable" };
-      const before = new Set(this.thread?.messages.map(message => message.id));
+      const snapshot = await probe<ZaloThread | null>(readThreadProbe(id));
+      if (!snapshot || current !== this.watch || !await probe<boolean>(submitGuardProbe(id, expected)) || current !== this.watch) {
+        return { ok: false, error: "unavailable" };
+      }
+      const before = new Set(snapshot.messages.map(message => message.id));
       submitted = true;
-      for (const type of ["keyDown", "keyUp"]) await command("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...(type === "keyDown" ? { text: "\r" } : {}) });
-      for (let attempt = 0; attempt < 80; attempt++) {
+      await enter(0);
+      for (let attempt = 0; attempt < 80 && current === this.watch; attempt++) {
         await pause();
         const thread = this.thread as ZaloThread | undefined;
-        if (thread?.id === id && thread.messages.some(message => message.mine && !before.has(message.id)) && !compact((await composer())?.text ?? "x")) return { ok: true };
+        if (thread?.id === id && thread.messages.some(message => message.mine && !before.has(message.id)
+          && (normalizeZaloText(message.text) === expected || normalizeZaloText(zaloText(message.text)) === expected))) return { ok: true };
       }
       return { ok: false, error: "unconfirmed" };
     } catch {
       return { ok: false, error: submitted ? "unconfirmed" : "unavailable" };
     } finally {
       this.sending = false;
-      if (!wc.isDestroyed() && wc.debugger.isAttached()) wc.debugger.detach();
+      if (attached && !wc.isDestroyed() && wc.debugger.isAttached()) wc.debugger.detach();
     }
   }
 
