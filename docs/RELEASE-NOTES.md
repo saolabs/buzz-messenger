@@ -1,12 +1,9 @@
-# Buzz! Messenger v0.5.0
+# Buzz! Messenger v0.5.1
 
 ## What's new
 
-- Read and send Zalo messages directly in Buzz!. Open several conversations at once, with a separate draft in each window. The selected window receives live updates from the Zalo Web session.
-- View Zalo photos, play voice messages, download attached files, and see Zalo emoji and animated stickers in the chat history.
-- Use the plus button in the Zalo tab to find a contact by Vietnamese phone number and send a friend request when Zalo provides that option.
-- The contact list puts the status dot beside the name. A yellow dot indicates that Zalo reported the contact online.
-- If you’re already signed in to VN 360 Plus or Zalo, you can sign in to Messenger from its tab.
+- Fixed Messenger message ordering when loading older history or receiving new messages with no precise timestamp.
+- Removed the duplicate contact name, Add User and Ignore User buttons, and unused arrow from direct Messenger chats.
 
 ## Storage change (since 0.3.0) - please read
 
@@ -15,11 +12,8 @@
 
 ## Tiếng Việt
 
-- Đọc và gửi tin Zalo ngay trong Buzz!. Có thể mở nhiều cửa sổ hội thoại, mỗi cửa sổ giữ bản nháp riêng. Cửa sổ đang chọn nhận cập nhật trực tiếp từ phiên Zalo Web.
-- Xem ảnh, nghe tin thoại, tải tệp đính kèm và xem emoji, sticker động của Zalo trong lịch sử chat.
-- Bấm nút **+** ở tab Zalo để tìm bằng số điện thoại Việt Nam và gửi lời mời khi Zalo cho phép kết bạn.
-- Chấm trạng thái nằm cạnh tên liên hệ. Chấm vàng xuất hiện khi Zalo báo liên hệ online.
-- Khi đã đăng nhập VN 360 Plus hoặc Zalo, có thể đăng nhập Messenger ngay trong tab Messenger.
+- Sửa thứ tự tin nhắn Messenger khi tải lịch sử hoặc nhận tin mới thiếu giờ gửi chính xác.
+- Bỏ tên liên hệ lặp, nút **Thêm bạn**, **Bỏ qua** và mũi tên chưa có chức năng trong chat riêng Messenger.
 - **Cách lưu (từ 0.3.0):** không dùng Keychain/kho khóa hệ điều hành. Khóa giải mã nằm cùng thư mục dữ liệu, ai đọc được thư mục đó thì giải mã được; đừng lưu đăng nhập trên máy dùng chung. Nâng từ 0.2.x trở xuống cần đăng nhập lại một lần.
 
 ## Verification and limits

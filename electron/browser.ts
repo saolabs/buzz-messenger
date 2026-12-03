@@ -31,6 +31,7 @@ import {
   type PinProbe,
 } from "../src/core/messenger-pin.ts";
 import {
+  mergeMessagePages,
   messengerScript,
   type MessengerRead,
   type NativeOptions,
@@ -1660,25 +1661,22 @@ export class Browsers {
     };
     await this.native(wc, "scroll-latest");
     const result = await capture("Mở hội thoại");
-    const collected = new Map(result.messages.map((m) => [m.id, m]));
+    let collected = result.messages;
     // Bounded history backfill in the worker only; the person's visible browser never scrolls.
     const limit = history?.limit ?? 100;
-    if ((history || !c.messages.length) && collected.size < limit)
+    if ((history || !c.messages.length) && collected.length < limit)
       for (
         let n = 0, stalled = 0;
-        n < (history ? Math.min(500, Math.max(60, Math.ceil(limit / 10) + 12)) : 12) && collected.size < limit;
+        n < (history ? Math.min(500, Math.max(60, Math.ceil(limit / 10) + 12)) : 12) && collected.length < limit;
         n++
       ) {
         history?.signal?.throwIfAborted();
         const moved = await this.native(wc, "scroll-history");
         await new Promise((r) => setTimeout(r, 250));
         const older = await capture("Tải lịch sử");
-        const before = collected.size;
-        const combined = new Map(older.messages.map((m) => [m.id, m]));
-        for (const [id, m] of collected) combined.set(id, m);
-        collected.clear();
-        for (const [id, m] of combined) collected.set(id, m);
-        stalled = collected.size === before ? stalled + 1 : 0;
+        const before = collected.length;
+        collected = mergeMessagePages(collected, older.messages, "older");
+        stalled = collected.length === before ? stalled + 1 : 0;
         // At the top Messenger can still be fetching the preceding page. One
         // unmoved scroll or three 250ms samples do not establish end of history.
         if (stalled >= (moved ? 12 : 16)) break;
@@ -1686,9 +1684,8 @@ export class Browsers {
     await this.native(wc, "scroll-latest");
     await new Promise((r) => setTimeout(r, 250));
     const latest = await capture("Hoàn tất tải lịch sử");
-    for (const m of latest.messages) collected.set(m.id, m);
     // Retain DOM chronology when no absolute timestamp is available.
-    return [...collected.values()]
+    return mergeMessagePages(collected, latest.messages, "latest")
       .slice(-limit)
       .map((m) => ({ ...m, observedAt: Date.now() }));
   }

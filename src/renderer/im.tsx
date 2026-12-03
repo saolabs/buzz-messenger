@@ -225,24 +225,16 @@ function Conversation({ view, pending, onSend }: { view: ConversationView | unde
         <ToolbarButton icon="IMWindow/PhotoShare.png" w={32} h={28} label={t("im.photos")} />
       </div>
 
-      <div className="im-friendbar">
-        {contact && (contact.kind === "group" ? <GroupIcon /> : contact.status !== "unknown" && <Icon src={statusIcon(contact.status)} w={10} h={10} />)}
-        <span>{name}</span>
-        {contact?.kind === "group" && <span className="group-count">{t("group.chat")}{contact.memberCount !== undefined ? ` · ${contact.memberCount} ${t("group.members").toLocaleLowerCase()}` : ""}</span>}
-        <span className="friend-msg" />
-        <Slice src="IMWindow/btn_bkgnd_invis_on_normal.png" n={8} states={[-1, 2, 1]} m={[3, 3, 3, 3]} className="btn hot small-btn" title={t("notYet")}>
-          <Icon src="images/addbuddy_clr.png" n={8} states={[0, 2, 1]} w={13} h={13} /> {t("im.addUser")}
-        </Slice>
-        <Slice src="IMWindow/btn_bkgnd_invis_on_normal.png" n={8} states={[-1, 2, 1]} m={[3, 3, 3, 3]} className="btn hot small-btn" title={t("notYet")}>
-          <Icon src="images/ignorebuddy.png" n={8} states={[0, 2, 1]} w={13} h={13} /> {t("im.ignoreUser")}
-        </Slice>
-      </div>
+      {contact?.kind === "group" && (
+        <div className="im-friendbar">
+          <GroupIcon />
+          <span>{name}</span>
+          <span className="group-count">{t("group.chat")}{contact.memberCount !== undefined ? ` · ${contact.memberCount} ${t("group.members").toLocaleLowerCase()}` : ""}</span>
+        </div>
+      )}
       {callError && <div className="send-error call-error" role="alert">{t("im.callFailed", { error: callError })}</div>}
 
-      <div className="im-toggle">
-        <button className="hot">
-          <Icon src="IMWindow/im_view_toggle.png" n={8} states={[0, 2, 1]} w={23} h={12} />
-        </button>
+      <div className="im-toggle" aria-hidden="true">
         <div className="bevel" />
       </div>
 

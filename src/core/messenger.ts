@@ -57,6 +57,37 @@ export function messengerTimestamp(
   return { timestamp: d.getTime(), precision: clock[3] ? "exact" : "minute" };
 }
 export type NativeMessage = Omit<Message, "baseline" | "observedAt">;
+
+// Scrolling can reveal new rows between rows present in both snapshots.
+// Keep the observed order and use shared IDs to position the new rows.
+export function mergeMessagePages(saved: NativeMessage[], page: NativeMessage[], edge: "older" | "latest"): NativeMessage[] {
+  const known = new Set(saved.map(message => message.id));
+  if (!page.some(message => known.has(message.id))) {
+    return edge === "older" ? [...page, ...saved] : [...saved, ...page];
+  }
+  const rows = new Map(saved.map(message => [message.id, message]));
+  for (const message of page) {
+    const old = rows.get(message.id);
+    rows.set(message.id, old?.precision === "exact" && old.timestamp !== null && (message.timestamp === null || message.precision !== "exact")
+      ? { ...message, timestamp: old.timestamp, precision: old.precision, platformMessageId: old.platformMessageId ?? message.platformMessageId }
+      : message);
+  }
+  const order = saved.map(message => message.id);
+  const anchor = page.findLast(message => known.has(message.id))!;
+  let before = order.indexOf(anchor.id) + 1;
+  for (let i = page.length - 1; i >= 0; i--) {
+    const id = page[i].id;
+    const at = order.indexOf(id);
+    if (at >= 0 && at < before) {
+      before = at;
+    } else {
+      if (at >= 0) order.splice(at, 1);
+      order.splice(before, 0, id);
+    }
+  }
+  return order.map(id => rows.get(id)!);
+}
+
 export type MessengerRead = {
   threadId: string | null;
   selectedThreadId: string | null;

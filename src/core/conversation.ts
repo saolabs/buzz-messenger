@@ -94,25 +94,38 @@ function alignBySequence(c: Conversation, observed: Omit<Message, "baseline">[])
   });
 }
 
-// A live snapshot is taken at the bottom of Messenger's timeline. A verified
-// API timestamp on its final row anchors that window after older cached rows,
-// including fingerprint aliases left over from changing date labels. Keep all
-// cached data, and preserve positively dated newer rows if the page is stale.
+// A bottom snapshot can extend the timeline even when Messenger gives the new
+// messages no absolute time. Require overlap with the cache before trusting an
+// undated tail. A verified server time also anchors a window without overlap.
 export function ingestLatest(conversation: Conversation, observed: Omit<Message, "baseline">[]): Message[] {
   const fresh = ingest(conversation, observed);
   const last = observed.at(-1);
-  if (!last?.platformMessageId || last.precision !== "exact" || last.timestamp === null) return fresh;
-  const ordered = [...new Set(observed.map(m => canonicalMessageId(conversation, m)))];
+  if (!last) return fresh;
   const current = new Map(conversation.messages.map(m => [m.id, m]));
+  const ordered = [...new Set(observed.map(m => canonicalMessageId(conversation, m)))].filter(id => current.has(id));
+  const verified = last.platformMessageId && last.precision === "exact" && last.timestamp !== null;
+  const freshIds = new Set(fresh.map(m => m.id));
+  const tail = ordered.at(-1);
+  const extendsWindow = last.timestamp === null && tail !== undefined && freshIds.has(tail) && ordered.some(id => !freshIds.has(id));
+  if (!verified && !extendsWindow) return fresh;
   const seen = new Set(ordered);
   const undated: Message[] = [];
   const merged = ordered.map(id => current.get(id)!);
+  let after = merged.length;
+  if (!verified) {
+    const lastDated = merged.findLastIndex(m => m.timestamp !== null);
+    // Insert cached rows with later dates before the undated suffix, which
+    // follows the last dated row in the observed sequence.
+    after = lastDated + 1;
+  }
   for (const message of conversation.messages) {
     if (seen.has(message.id)) continue;
     if (message.timestamp === null) undated.push(message);
     else {
       const before = merged.findIndex(m => m.timestamp !== null && m.timestamp > message.timestamp!);
-      merged.splice(before < 0 ? merged.length : before, 0, message);
+      const at = before < 0 ? (verified ? merged.length : after) : before;
+      merged.splice(at, 0, message);
+      if (at <= after) after++;
     }
   }
   conversation.messages = [...undated, ...merged];

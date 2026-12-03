@@ -66,6 +66,7 @@ app.whenReady().then(async()=>{
  await wc.loadURL('about:blank');await win.loadFile(path.join(repo,'out/renderer/index.html'),{hash:'im'});
  try{await wait(()=>wc.executeJavaScript("!!document.querySelector('.im-input textarea')"),'composer rendered')}catch(e){console.log(await wc.executeJavaScript('({hash:location.hash,text:document.body.innerText.slice(0,1500)})'));throw e}
  await wait(()=>wc.executeJavaScript("!!document.querySelector('.composer-tool:not(:disabled)')"),'composer enabled');
+ assert.equal(await wc.executeJavaScript("document.querySelector('.im-friendbar, .im-toggle button') === null"),true,'direct Messenger chat displays redundant controls');
  if(!wc.debugger.isAttached())wc.debugger.attach('1.3');await wc.debugger.sendCommand('DOM.enable');await wc.debugger.sendCommand('CSS.enable');
  const doc=await wc.debugger.sendCommand('DOM.getDocument');const tool=await wc.debugger.sendCommand('DOM.querySelector',{nodeId:doc.root.nodeId,selector:'.composer-tool'});
  await wc.debugger.sendCommand('CSS.forcePseudoState',{nodeId:tool.nodeId,forcedPseudoClasses:['hover']});

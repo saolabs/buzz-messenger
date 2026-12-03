@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ingest, ingestHistory, ingestLatest } from "../src/core/conversation.ts";
+import { mergeMessagePages } from "../src/core/messenger.ts";
 import type { Conversation, Message } from "../src/core/types.ts";
 
 const row = (id: string): Omit<Message, "baseline"> => ({ id, direction: "incoming", text: `synthetic ${id}`, timestamp: null, observedAt: 1000, identity: "platform", precision: "exact" });
@@ -54,4 +55,22 @@ test("latest reconciliation preserves undated media inside its observed window a
   assert.deepEqual(c.messages.map(m => m.id), ["old", "media", "middle", "between", "latest"]);
   assert.equal(c.messages[1].attachments?.[0].id, "image");
   assert.deepEqual(fresh.map(m => [m.id, m.baseline]), [["latest", false]]);
+});
+
+test("a newly observed undated tail follows cached history when the bottom snapshot overlaps", () => {
+  const minute = { ...row("minute"), timestamp: 60_000, precision: "minute" as const };
+  const c: Conversation = { id: "c", accountId: "fb", platformId: "123", name: "fixture", url: "", initialized: true, messages: [minute, row("old-undated"), { ...row("cached-dated"), timestamp: 120_000 }].map(m => ({ ...m, baseline: true })) };
+  const latest = [minute, row("voice"), row("new-text")];
+  assert.deepEqual(ingestLatest(c, latest).map(m => m.id), ["voice", "new-text"]);
+  assert.deepEqual(c.messages.map(m => m.id), ["old-undated", "minute", "cached-dated", "voice", "new-text"]);
+  assert.deepEqual(ingestLatest(c, latest), []);
+  assert.deepEqual(c.messages.map(m => m.id), ["old-undated", "minute", "cached-dated", "voice", "new-text"]);
+});
+
+test("overlapping Messenger pages insert newly visible rows in the timeline", () => {
+  const rows = (ids: string[]) => ids.map(row);
+  const history = mergeMessagePages(rows(["3", "5", "6"]), rows(["1", "3", "4"]), "older");
+  assert.deepEqual(history.map(m => m.id), ["1", "3", "4", "5", "6"]);
+  const latest = mergeMessagePages(history, rows(["4", "5", "voice", "6", "7"]), "latest");
+  assert.deepEqual(latest.map(m => m.id), ["1", "3", "4", "5", "voice", "6", "7"]);
 });
