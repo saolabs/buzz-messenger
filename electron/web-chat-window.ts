@@ -13,6 +13,11 @@ export class WebChatWindow {
   private inboxReady = false;
   private pendingContactId?: string;
   private watch = 0;
+  private shownForTakeover = false;
+  private revealedForLogin = false;
+  // Mỗi lần trang Zalo chuyển tài liệu (tải lại, đăng nhập lại) tăng một bậc và đánh thức các lượt đọc đang chờ.
+  private docVersion = 0;
+  private docWaiters = new Set<() => void>();
   private sending = false;
   private thread?: ZaloPageThread;
   private readonly thumbnails = new Map<string, string>();
@@ -57,7 +62,11 @@ export class WebChatWindow {
     });
     wc.on("did-navigate", (_event, url, httpStatusCode) => {
       documentId++;
+      this.docVersion++;
+      for (const wake of this.docWaiters) wake();
+      this.docWaiters.clear();
       this.inboxReady = false;
+      if (this.started) this.revealForLogin();
       const origin = new URL(url).origin;
       const signInSucceeded = completingSignIn && httpStatusCode >= 200 && httpStatusCode < 300 && origin === chatOrigin;
       completingSignIn = false;
@@ -77,11 +86,31 @@ export class WebChatWindow {
       const watchInbox = async () => {
         let previous = "";
         while (documentId === currentDocument && !window.isDestroyed()) {
-          const snapshot = await wc.executeJavaScriptInIsolatedWorld(1001, [{ code: zaloInboxProbe(previous) }]);
-          if (typeof snapshot !== "string" || documentId !== currentDocument || window.isDestroyed()) return;
+          const snapshot = await this.untilDocumentChanges(wc.executeJavaScriptInIsolatedWorld(1001, [{ code: zaloInboxProbe(previous) }]));
+          if (documentId !== currentDocument || window.isDestroyed()) return;
+          // Chưa đọc được inbox (Zalo đang đòi kích hoạt lại, đang tải): chờ rồi thử lại thay vì bỏ vòng theo dõi vĩnh viễn.
+          if (typeof snapshot !== "string") {
+            await new Promise(resolve => setTimeout(resolve, 2000));
+            continue;
+          }
           previous = snapshot;
+          const inbox = JSON.parse(snapshot) as WebChatInbox & { takeover?: boolean };
+          if (inbox.takeover) {
+            // Zalo đòi kích hoạt lại phiên: đưa cửa sổ Zalo lên để người dùng tự bấm "Kích hoạt".
+            this.inboxReady = false;
+            if (this.revealedForLogin) {
+              this.revealedForLogin = false;
+              this.shownForTakeover = true;
+              window.setIgnoreMouseEvents(false);
+              window.setOpacity(1);
+            } else if (!window.isVisible()) { this.shownForTakeover = true; window.showInactive(); }
+            this.view.setVisible(true);
+            continue;
+          }
+          if (this.shownForTakeover) { this.shownForTakeover = false; window.hide(); }
+          this.concealAfterLogin();
           this.inboxReady = true;
-          onConnection(true, false, JSON.parse(snapshot) as WebChatInbox);
+          onConnection(true, false, inbox);
           const pending = this.pendingContactId;
           this.pendingContactId = undefined;
           if (pending) this.openContact(pending);
@@ -92,7 +121,12 @@ export class WebChatWindow {
     wc.on("did-fail-load", (_event, code, _description, _url, mainFrame) => {
       if (mainFrame && code !== -3) this.update("failed");
     });
-    wc.on("render-process-gone", () => this.update("failed"));
+    wc.on("render-process-gone", () => {
+      this.docVersion++;
+      for (const wake of this.docWaiters) wake();
+      this.docWaiters.clear();
+      this.update("failed");
+    });
     window.once("closed", () => { if (!wc.isDestroyed()) wc.close(); });
   }
 
@@ -107,9 +141,29 @@ export class WebChatWindow {
     if (!this.started && right > x && bottom > y) this.load();
   }
 
+  // Zalo Web chỉ hoàn tất đăng nhập khi trang đang hiển thị: cửa sổ ẩn bị kẹt ở "Đang đăng nhập..." sau mỗi lần tải lại.
+  // Giữ trang hiển thị bằng cửa sổ trong suốt, không nhận chuột, không giành focus; ẩn lại khi đã có danh sách chat.
+  private revealForLogin() {
+    if (this.window.isDestroyed() || this.window.isVisible()) return;
+    this.revealedForLogin = true;
+    this.window.setOpacity(0);
+    this.window.setIgnoreMouseEvents(true);
+    this.window.showInactive();
+    this.view.setVisible(true);
+  }
+
+  private concealAfterLogin() {
+    if (!this.revealedForLogin || this.window.isDestroyed()) return;
+    this.revealedForLogin = false;
+    this.window.hide();
+    this.window.setIgnoreMouseEvents(false);
+    this.window.setOpacity(1);
+  }
+
   load() {
     this.started = true;
     this.update("loading");
+    this.revealForLogin();
     void this.view.webContents.loadURL(this.url).catch(() => undefined);
   }
 
@@ -142,7 +196,7 @@ export class WebChatWindow {
     let previous = "";
     while (current === this.watch && !wc.isDestroyed()) {
       // Trang chưa tải xong hoặc vừa chuyển trang: chờ rồi mở lại.
-      const snapshot: unknown = this.inboxReady ? await wc.executeJavaScriptInIsolatedWorld(1001, [{ code: threadProbe(previous, id) }]).catch(() => null) : null;
+      const snapshot: unknown = this.inboxReady ? await this.untilDocumentChanges(wc.executeJavaScriptInIsolatedWorld(1001, [{ code: threadProbe(previous, id) }]).catch(() => null)) : null;
       if (current !== this.watch) return;
       if (typeof snapshot === "string") {
         previous = snapshot;
@@ -157,6 +211,18 @@ export class WebChatWindow {
       await new Promise(resolve => setTimeout(resolve, 3000));
       if (current === this.watch && !wc.isDestroyed()) this.openContact(id);
     }
+  }
+
+  // Lệnh đọc chạy trong tài liệu cũ không bao giờ trả về sau khi trang tải lại: bỏ chờ khi tài liệu đổi để vòng theo dõi mở lại hội thoại.
+  private untilDocumentChanges<T>(task: Promise<T>): Promise<T | null> {
+    const version = this.docVersion;
+    let wake!: () => void;
+    const changed = new Promise<null>(resolve => {
+      wake = () => resolve(null);
+      if (this.docVersion !== version) resolve(null);
+      else this.docWaiters.add(wake);
+    });
+    return Promise.race([task, changed]).finally(() => this.docWaiters.delete(wake));
   }
 
   private withThumbnails(thread: ZaloPageThread): ZaloThread {

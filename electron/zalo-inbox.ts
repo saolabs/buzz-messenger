@@ -41,12 +41,17 @@ function waitForInboxChange(previous: string, rowsSelector: string): Promise<str
     return JSON.stringify({ name, avatar: avatarOf(profile), contacts });
   }
 
+  // Zalo Web chỉ cho một tab hoạt động. Tab khác chiếm phiên (hoặc để lâu không dùng) thì trang mất danh sách chat và
+  // hiện nút "Kích hoạt". Không tự bấm (bên kia sẽ giành lại và trang tải lại liên tục): báo cho app để mời người dùng bấm.
+  const takeover = () => /Tab khác|another tab|không sử dụng Zalo quá lâu/i.test(document.body?.innerText ?? "");
+  const TAKEOVER = JSON.stringify({ takeover: true });
+
   return new Promise(resolve => {
     let scheduled: ReturnType<typeof setTimeout> | undefined;
     let deadline: ReturnType<typeof setTimeout> | undefined;
     const check = () => {
       scheduled = undefined;
-      const snapshot = readInbox();
+      const snapshot = readInbox() ?? (takeover() ? TAKEOVER : null);
       if (snapshot !== null && snapshot !== previous) finish(snapshot);
     };
     const observer = new MutationObserver(() => { scheduled ??= setTimeout(check, 200); });
@@ -58,7 +63,7 @@ function waitForInboxChange(previous: string, rowsSelector: string): Promise<str
     };
     observer.observe(document.body, { childList: true, subtree: true, characterData: true,
       attributes: true, attributeFilter: ["src", "srcset", "title", "class", "anim-data-id", "hidden", "aria-hidden"] });
-    if (!previous) deadline = setTimeout(() => finish(readInbox()), 15000);
+    if (!previous) deadline = setTimeout(() => finish(readInbox() ?? (takeover() ? TAKEOVER : null)), 15000);
     check();
   });
 }
