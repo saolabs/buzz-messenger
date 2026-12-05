@@ -1,9 +1,10 @@
-# Buzz! Messenger v0.5.1
+# Buzz! Messenger v0.5.2
 
 ## What's new
 
-- Fixed Messenger message ordering when loading older history or receiving new messages with no precise timestamp.
-- Removed the duplicate contact name, Add User and Ignore User buttons, and unused arrow from direct Messenger chats.
+- New messages from VN360Plus and Zalo now open that chat window automatically, even when you are not in the conversation (the window flashes the taskbar without taking focus).
+- A BUZZ!!! takes priority: its window comes to the front, takes focus, shakes and plays the sound. For Zalo it also takes over the shared Zalo Web session so the message loads at once.
+- A window opened by an incoming message now also plays the sound or shake for the message that opened it.
 
 ## Storage change (since 0.3.0) - please read
 
@@ -12,8 +13,9 @@
 
 ## Tiếng Việt
 
-- Sửa thứ tự tin nhắn Messenger khi tải lịch sử hoặc nhận tin mới thiếu giờ gửi chính xác.
-- Bỏ tên liên hệ lặp, nút **Thêm bạn**, **Bỏ qua** và mũi tên chưa có chức năng trong chat riêng Messenger.
+- Tin mới từ VN360Plus và Zalo tự mở cửa sổ chat với người đó, kể cả khi bạn đang không ở hội thoại ấy (nháy thanh tác vụ, không cướp focus).
+- BUZZ!!! được ưu tiên: cửa sổ lên trước, nhận focus, rung và phát âm thanh. Với Zalo, cửa sổ còn giành phiên Zalo Web dùng chung để tin tải ngay.
+- Cửa sổ mở vì tin đến cũng rung hoặc kêu cho chính tin đã mở nó.
 - **Cách lưu (từ 0.3.0):** không dùng Keychain/kho khóa hệ điều hành. Khóa giải mã nằm cùng thư mục dữ liệu, ai đọc được thư mục đó thì giải mã được; đừng lưu đăng nhập trên máy dùng chung. Nâng từ 0.2.x trở xuống cần đăng nhập lại một lần.
 
 ## Verification and limits

@@ -84,3 +84,29 @@ test("remember without auto sign-in waits for the user and forgetting removes se
     first.stop(); next.stop();
   }
 });
+
+test("tin đến mới từ một bạn gọi incoming sau lượt đọc danh sách bạn đầu tiên", async () => {
+  const f = fixture();
+  const me = { username: "me", name: "Me", status: "", avatar_url: "", blog_url: "" };
+  let friends: unknown[] = [];
+  const message = (id: number) => ({ id, from: "an", to: "me", type: "text", body: "hi", client_id: null, sent_at: "", read_at: null });
+  const request: typeof fetch = async (input, options) => {
+    const path = new URL(String(input)).pathname;
+    if (path === "/api/chat/token") return Response.json({ data: { token: "fake-token", expires_at: "2099-01-01T00:00:00Z", me } }, { status: 201 });
+    return Response.json({ data: path.endsWith("/friends") ? friends : me });
+  };
+  const opened: string[] = [];
+  const service = new Vn360Plus(f.vault, VN360PLUS_ORIGIN, () => {}, request, username => opened.push(username));
+  try {
+    friends = [{ ...me, username: "an", name: "An", unread: 1, last_message: message(1) }];
+    await service.start();
+    await service.signIn({ login: "me", password: "fake-password", remember: false, autoSignIn: false });
+    assert.equal(service.session().phase, "signedIn");
+    assert.deepEqual(opened, []);
+    friends = [{ ...me, username: "an", name: "An", unread: 2, last_message: message(2) }];
+    await (service as unknown as { refreshFriends(run: number): Promise<void> }).refreshFriends((service as unknown as { run: number }).run);
+    assert.deepEqual(opened, ["an"]);
+  } finally {
+    service.stop();
+  }
+});

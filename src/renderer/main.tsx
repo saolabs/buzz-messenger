@@ -33,13 +33,13 @@ function App() {
   if (!settings) return null;
   document.documentElement.lang = settings.lang;
   document.documentElement.style.setProperty("--ts", String(settings.textSize));
-  const [view, provider] = location.hash.slice(1).split("/");
+  const [view, provider, flag] = location.hash.slice(1).split("/");
   const webChat = view === "webChat" && isWebChatProvider(provider);
   return (
     <SkinContext value={settings.skin}>
       <ViewContext value={{ zoom, textSize: settings.textSize, tabbed: settings.tabbed }}>
         <LangContext value={settings.lang}>
-          {view === "im" ? <ImWindow /> : view === "messenger" ? <MessengerWindow skins={skins} /> : view === "vnChat" && provider ? <VnChat username={decodeURIComponent(provider)} /> : view === "zaloChat" ? <ZaloChat /> : view === "zaloAddContact" ? <ZaloAddContact /> : webChat ? <WebChat provider={provider} /> : <HomeWindow skins={skins} />}
+          {view === "im" ? <ImWindow /> : view === "messenger" ? <MessengerWindow skins={skins} /> : view === "vnChat" && provider ? <VnChat username={decodeURIComponent(provider)} incoming={flag === "incoming"} /> : view === "zaloChat" ? <ZaloChat /> : view === "zaloAddContact" ? <ZaloAddContact /> : webChat ? <WebChat provider={provider} /> : <HomeWindow skins={skins} />}
         </LangContext>
       </ViewContext>
     </SkinContext>

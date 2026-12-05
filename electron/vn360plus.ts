@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { VN360PLUS_ORIGIN, type VnCredentials, type VnCursor, type VnFriend, type VnImageSend, type VnMessage, type VnPerson, type VnSavedSignIn, type VnSend, type VnSession } from "../src/core/vn360plus.ts";
+import { VN360PLUS_ORIGIN, vnArrivals, vnLatestIds, type VnCredentials, type VnCursor, type VnFriend, type VnImageSend, type VnMessage, type VnPerson, type VnSavedSignIn, type VnSend, type VnSession } from "../src/core/vn360plus.ts";
 import { sniffImage, VN_IMAGE_MAX } from "../src/core/vn-image.ts";
 import type { Vault } from "./vault.ts";
 
@@ -35,12 +35,16 @@ export class Vn360Plus {
   private token?: string;
   private run = 0;
   private timer?: ReturnType<typeof setTimeout>;
+  // Mốc tin cuối của từng bạn ở lượt đọc trước; undefined = chưa đọc lượt nào từ lúc đăng nhập.
+  private seen?: Map<string, number>;
 
   constructor(
     private vault: Vault,
     private origin: string,
     private notify: (state: VnSession) => void,
     private request: typeof fetch = fetch,
+    // Có tin đến mới từ một bạn → bật cửa sổ chat với người đó.
+    private incoming: (username: string, buzz: boolean) => void = () => {},
   ) {}
 
   session() { return this.state; }
@@ -171,6 +175,7 @@ export class Vn360Plus {
       await this.persist(run, saved).catch(() => { throw new Error("storage"); });
       if (run !== this.run) return;
       this.token = token.token;
+      this.seen = undefined;
       this.update({ phase: "signedIn", me, friends: [] });
       await this.refreshFriends(run);
     } catch (error) {
@@ -188,7 +193,12 @@ export class Vn360Plus {
   private async refreshFriends(run: number) {
     try {
       const friends = await this.authorized<VnFriend[]>("/friends");
-      if (run === this.run && this.state.phase === "signedIn") this.update({ ...this.state, friends, error: undefined });
+      if (run === this.run && this.state.phase === "signedIn") {
+        const arrivals = vnArrivals(this.seen, friends);
+        this.seen = vnLatestIds(friends);
+        this.update({ ...this.state, friends, error: undefined });
+        for (const username of arrivals) this.incoming(username, friends.find(f => f.username === username)?.last_message?.type === "buzz");
+      }
     } catch (error) {
       if (run === this.run && this.state.phase === "signedIn") this.update({ ...this.state, error: this.errorCode(error) });
     } finally {

@@ -63,7 +63,8 @@ export function vnErrorKey(error: string) {
   }
 }
 
-export function VnChat({ username }: { username: string }) {
+// incoming: cửa sổ bật vì tin đến → tin chưa đọc của bạn trong lần tải đầu cũng rung/kêu như tin mới.
+export function VnChat({ username, incoming = false }: { username: string; incoming?: boolean }) {
   const t = useT();
   const lang = useLang();
   const session = useVnSession();
@@ -105,6 +106,7 @@ export function VnChat({ username }: { username: string }) {
   useEffect(() => {
     if (!friend || (initialized.current && (target ?? 0) <= latest.current)) return;
     let canceled = false;
+    const isIncoming = incoming;
     const fetchMessages = async () => {
       try {
         let cursor = latest.current;
@@ -112,8 +114,9 @@ export function VnChat({ username }: { username: string }) {
           const incoming = await window.ym.vnMessages(cursor ? { after: cursor } : {});
           if (canceled) return;
           if (!initialized.current) setOlder(incoming.length === 50);
-          const fresh = incoming.filter(message => message.id > latest.current && message.from === username);
-          if (initialized.current && fresh.length) {
+          const first = !initialized.current;
+          const fresh = incoming.filter(message => message.id > latest.current && message.from === username && (!first || !message.read_at));
+          if ((!first || isIncoming) && fresh.length) {
             const buzz = fresh.some(message => message.type === "buzz");
             if (buzz) shake();
             else {

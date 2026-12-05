@@ -1,3 +1,5 @@
+import type { ContactView } from "./types.ts";
+
 export type ZaloSprite = {
   source: string;
   size: string;
@@ -46,3 +48,17 @@ const ZALO_EMOJI: Record<string, string> = {
 
 export const zaloText = (text: string) =>
   text.replace(/\u0001([^\u0001]*)\u0001/g, (_all, code: string) => ZALO_EMOJI[code] ?? code);
+
+// Hội thoại Zalo có tin đến mới so với lượt đọc inbox trước: đang chưa đọc, và vừa chuyển sang chưa đọc hoặc
+// nội dung xem trước đổi; bỏ tin mình gửi ("Bạn: …"). Lượt đầu (chưa có mốc) chỉ ghi mốc, không bật cửa sổ.
+export function zaloArrivals(previous: ContactView[] | undefined, contacts: ContactView[]): string[] {
+  if (!previous) return [];
+  const before = new Map(previous.map(contact => [contact.id, contact]));
+  return contacts
+    .filter(contact => {
+      if (!contact.unread || /^(bạn|you)\s*:/i.test(contact.preview ?? "")) return false;
+      const old = before.get(contact.id);
+      return !old || !old.unread || (old.preview ?? "") !== (contact.preview ?? "");
+    })
+    .map(contact => contact.id);
+}

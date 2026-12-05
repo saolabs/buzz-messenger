@@ -11,7 +11,7 @@ import { refuseImage } from "../src/core/vn-image.ts";
 import { showAboutWindow } from "./about.ts";
 import { CHAT_PROVIDER_IDS, CHAT_PROVIDERS, isWebChatProvider, type WebChatBounds, type WebChatProvider } from "../src/core/chat-providers.ts";
 import { WebChatWindow } from "./web-chat-window.ts";
-import { normalizeZaloPhone, type ZaloAddContactResult, type ZaloSendResult, type ZaloThreadView } from "../src/core/zalo.ts";
+import { normalizeZaloPhone, zaloArrivals, type ZaloAddContactResult, type ZaloSendResult, type ZaloThreadView } from "../src/core/zalo.ts";
 import { Vn360Plus, vn360plusOrigin } from "./vn360plus.ts";
 import type { VnCredentials, VnCursor, VnImageSend, VnSend, VnSession } from "../src/core/vn360plus.ts";
 
@@ -199,16 +199,28 @@ function openMessengerWindow() {
   }));
 }
 
-function openVnChat(username: string) {
+// Cửa sổ chat bật vì có tin đến (focus=false): hiện nhưng không cướp focus, nháy thanh tác vụ (như cửa sổ Messenger).
+function flashIncoming(win: BrowserWindow, created: boolean) {
+  if (!created) {
+    if (!win.isFocused()) win.flashFrame(true);
+    return;
+  }
+  win.once("ready-to-show", () => { if (!win.isDestroyed() && !win.isFocused()) win.flashFrame(true); });
+}
+
+// woken: bật vì tin đến. focus=true + woken = BUZZ → đưa cửa sổ lên trước và giành focus.
+function openVnChat(username: string, focus = true, woken = false) {
   const existing = vnChats.get(username);
   if (existing && !existing.isDestroyed()) {
+    if (!focus) return flashIncoming(existing, false);
     if (existing.isMinimized()) existing.restore();
     existing.show();
     existing.focus();
     return;
   }
-  const win = createWindow("im", false, `vnChat/${encodeURIComponent(username)}`);
+  const win = createWindow("im", !focus, `vnChat/${encodeURIComponent(username)}${woken ? "/incoming" : ""}`);
   win.setTitle("VN360Plus");
+  if (woken && !focus) flashIncoming(win, true);
   vnChats.set(username, win);
   win.once("closed", () => { if (vnChats.get(username) === win) vnChats.delete(username); });
 }
@@ -226,6 +238,8 @@ const zaloChats = new Map<number, ZaloChatWindow>();
 let activeZalo: ZaloSelection | undefined;
 let pendingZaloFocus: ZaloChatWindow | undefined;
 let zaloActionInProgress = false;
+// Danh sách hội thoại Zalo ở lượt inbox trước, để nhận ra tin đến mới.
+let zaloInboxSeen: ContactView[] | undefined;
 
 function selectZaloChat(chat: ZaloChatWindow) {
   if (chat.win.isDestroyed()) return;
@@ -283,17 +297,19 @@ function runZaloAction<T>(chat: ZaloChatWindow, fallback: T, action: (web: WebCh
   });
 }
 
-function openZaloChat(id: string) {
+function openZaloChat(id: string, focus = true, woken = false) {
   const existing = [...zaloChats.values()].find(chat => chat.id === id);
   if (existing) {
+    if (!focus) return flashIncoming(existing.win, false);
     if (existing.win.isMinimized()) existing.win.restore();
     existing.win.show();
     existing.win.focus();
     focusZaloChat(existing);
     return;
   }
-  const win = createWindow("im", false, `zaloChat/${encodeURIComponent(id)}`);
+  const win = createWindow("im", !focus, `zaloChat/${encodeURIComponent(id)}${woken ? "/incoming" : ""}`);
   win.setTitle("Zalo");
+  if (woken && !focus) flashIncoming(win, true);
   const previous = [...zaloChats.values()].at(-1)?.win;
   if (previous) {
     const { x, y } = previous.getBounds();
@@ -309,7 +325,8 @@ function openZaloChat(id: string) {
     if (pendingZaloFocus === state) pendingZaloFocus = undefined;
     if (activeZalo?.chat === state && !zaloActionInProgress) closeZaloSelection();
   });
-  focusZaloChat(state);
+  // Bật vì tin đến: không giành phiên Zalo Web khỏi cửa sổ Zalo khác đang dùng; cửa sổ này tải khi được bấm vào.
+  if (focus || !activeZalo || activeZalo.chat.win.isDestroyed()) focusZaloChat(state);
 }
 
 function zaloChatFor(e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) {
@@ -333,6 +350,15 @@ function openWebChat(provider: WebChatProvider, show = true, checked?: () => voi
     const changed = connected !== connectedWebChats.has(provider);
     if (connected) connectedWebChats.set(provider, inbox ?? connectedWebChats.get(provider) ?? { contacts: [] });
     else connectedWebChats.delete(provider);
+    // Tin Zalo đến mới → bật cửa sổ chat với người đó (lượt inbox đầu chỉ ghi mốc).
+    if (provider === "zalo") {
+      if (!connected) zaloInboxSeen = undefined;
+      else if (inbox) {
+        const arrivals = zaloArrivals(zaloInboxSeen, inbox.contacts);
+        zaloInboxSeen = inbox.contacts;
+        for (const id of arrivals) openZaloChat(id, /^buzz!+$/i.test(inbox.contacts.find(c => c.id === id)?.preview?.trim() ?? ""), true);
+      }
+    }
     if ((changed || inbox) && buddyWin && !buddyWin.isDestroyed()) {
       buddyWin.webContents.send("web-chat:connections", Object.fromEntries(connectedWebChats));
     }
@@ -751,7 +777,7 @@ function startVn360Plus(): Promise<Vn360Plus | undefined> {
     try {
       const origin = vn360plusOrigin(app.isPackaged, process.env.BUZZ_VN360PLUS_ORIGIN);
       const vault = await openVault();
-      vn = new Vn360Plus(vault, origin, publishVnState);
+      vn = new Vn360Plus(vault, origin, publishVnState, undefined, (username, buzz) => openVnChat(username, buzz, true));
       await vn.start();
       return vn;
     } catch {

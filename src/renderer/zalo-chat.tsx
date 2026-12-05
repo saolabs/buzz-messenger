@@ -112,7 +112,9 @@ export function ZaloChat() {
     // Chỉ tin mới ở cuối mới kêu; tin cũ tải thêm khi cuộn thì không.
     const known = seen.current;
     const last = view.thread.messages.at(-1);
-    if (known && last && !last.mine && !known.has(last.id)) {
+    // Cửa sổ bật vì tin đến (#zaloChat/<id>/incoming): lần đọc đầu có tin cuối của người kia thì cũng kêu một lần.
+    const woke = !known && location.hash.endsWith("/incoming");
+    if ((known || woke) && last && !last.mine && !known?.has(last.id)) {
       if (isBuzz(last)) shake();
       else playSound("message.wav");
     }
