@@ -13,7 +13,7 @@ import { CHAT_PROVIDER_IDS, CHAT_PROVIDERS, isWebChatProvider, type WebChatBound
 import { WebChatWindow } from "./web-chat-window.ts";
 import { normalizeZaloPhone, zaloArrivals, type ZaloAddContactResult, type ZaloSendResult, type ZaloThreadView } from "../src/core/zalo.ts";
 import { Vn360Plus, vn360plusOrigin } from "./vn360plus.ts";
-import type { VnCredentials, VnCursor, VnImageSend, VnSend, VnSession } from "../src/core/vn360plus.ts";
+import type { VnCredentials, VnCursor, VnId, VnImageSend, VnSend, VnSession } from "../src/core/vn360plus.ts";
 
 // Smoke runs use an isolated profile and never start the Messenger service.
 const smokeTest = process.argv.includes("--smoke-test");
@@ -628,7 +628,8 @@ function vnChatFriend(e: IpcSender) {
   }
   throw new Error("Hội thoại VN360Plus không hợp lệ.");
 }
-const validMessageId = (id: unknown): id is number => typeof id === "number" && Number.isSafeInteger(id) && id > 0;
+const validMessageId = (id: unknown): id is VnId =>
+  (typeof id === "number" && Number.isSafeInteger(id) && id > 0) || (typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id));
 ipcMain.handle("vn:session", () => vn?.session() ?? vnStartupState);
 ipcMain.handle("vn:signIn", async (e, input: VnCredentials | undefined) => {
   if (!isHomeSender(e) || typeof input?.login !== "string" || !input.login.trim() || input.login.length > 200 ||

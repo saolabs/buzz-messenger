@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { mergeVnMessages, type VnMessage, type VnSend, type VnSession } from "../core/vn360plus.ts";
+import { mergeVnMessages, type VnId, type VnMessage, type VnSend, type VnSession } from "../core/vn360plus.ts";
 import { AUDIBLES } from "../core/uploads.ts";
 import { Avatar, statusIcon, useAvatar } from "./buddy.tsx";
 import { Composer } from "./composer.tsx";
@@ -23,7 +23,7 @@ function playAudible(id?: string) {
 }
 
 // Ảnh riêng tư: main tải kèm mã đăng nhập. Chiều cao giữ trước theo kích thước máy chủ báo để lịch sử không nhảy.
-function VnImage({ id, image, onView }: { id: number; image: { width: number; height: number }; onView: (src: string) => void }) {
+function VnImage({ id, image, onView }: { id: VnId; image: { width: number; height: number }; onView: (src: string) => void }) {
   const t = useT();
   const [src, setSrc] = useState<string>();
   const [failed, setFailed] = useState(false);
@@ -78,7 +78,7 @@ export function VnChat({ username, incoming = false }: { username: string; incom
   const [loadError, setLoadError] = useState(false);
   const [sendError, setSendError] = useState(false);
   const [retry, setRetry] = useState(0);
-  const latest = useRef(0);
+  const known = useRef(new Set<VnId>());
   const initialized = useRef(false);
   const pending = useRef(new Map<string, VnSend>());
   const [viewing, setViewing] = useState<string>();
@@ -98,40 +98,34 @@ export function VnChat({ username, incoming = false }: { username: string; incom
     setTimeout(() => setShaking(false), 500);
   };
   const sending = useRef(false);
-  const readThrough = useRef(0);
+  const readThrough = useRef<VnId>(0);
   const history = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const preserveOffset = useRef<number | undefined>(undefined);
 
   useEffect(() => {
-    if (!friend || (initialized.current && (target ?? 0) <= latest.current)) return;
+    // Id là UUID: không so lớn/nhỏ, chỉ hỏi "đã thấy chưa". Luôn lấy 50 tin mới nhất rồi gộp theo id.
+    if (!friend || (initialized.current && target !== undefined && known.current.has(target))) return;
     let canceled = false;
     const isIncoming = incoming;
     const fetchMessages = async () => {
       try {
-        let cursor = latest.current;
-        do {
-          const incoming = await window.ym.vnMessages(cursor ? { after: cursor } : {});
-          if (canceled) return;
-          if (!initialized.current) setOlder(incoming.length === 50);
-          const first = !initialized.current;
-          const fresh = incoming.filter(message => message.id > latest.current && message.from === username && (!first || !message.read_at));
-          if ((!first || isIncoming) && fresh.length) {
-            const buzz = fresh.some(message => message.type === "buzz");
-            if (buzz) shake();
-            else {
-              const audible = fresh.findLast(message => message.type === "audible");
-              if (audible) playAudible(audible.sound?.id);
-              else playSound("message.wav");
-            }
+        const batch = await window.ym.vnMessages({});
+        if (canceled) return;
+        const first = !initialized.current;
+        if (first) setOlder(batch.length === 50);
+        const fresh = batch.filter(message => !known.current.has(message.id) && message.from === username && (!first || !message.read_at));
+        if ((!first || isIncoming) && fresh.length) {
+          if (fresh.some(message => message.type === "buzz")) shake();
+          else {
+            const audible = fresh.findLast(message => message.type === "audible");
+            if (audible) playAudible(audible.sound?.id);
+            else playSound("message.wav");
           }
-          const next = incoming.at(-1)?.id ?? cursor;
-          latest.current = Math.max(latest.current, next);
-          setMessages(all => mergeVnMessages(all, incoming));
-          initialized.current = true;
-          if (next <= cursor || incoming.length < 50) break;
-          cursor = next;
-        } while (cursor < (target ?? 0));
+        }
+        for (const message of batch) known.current.add(message.id);
+        setMessages(all => mergeVnMessages(all, batch));
+        initialized.current = true;
         setLoadError(false);
       } catch { if (!canceled) setLoadError(true); }
       finally { if (!canceled) setLoading(false); }
@@ -143,7 +137,7 @@ export function VnChat({ username, incoming = false }: { username: string; incom
   const unread = messages.findLast(message => message.from === username && !message.read_at)?.id;
   useEffect(() => {
     const mark = () => {
-      if (!document.hasFocus() || !unread || unread <= readThrough.current) return;
+      if (!document.hasFocus() || !unread || unread === readThrough.current) return;
       readThrough.current = unread;
       void window.ym.vnRead(unread).catch(() => { if (readThrough.current === unread) readThrough.current = 0; });
     };

@@ -57,10 +57,22 @@ export function ingest(conversation: Conversation, observed: Omit<Message, "base
   }
   // Stable sorting must start from DOM chronology: a whole group can share one
   // minute, including a saved row whose previously unknown timestamp just arrived.
-  if (conversation.messages.every((m) => m.timestamp !== null)) conversation.messages.sort((a, b) => a.timestamp! - b.timestamp!);
+  conversation.messages = orderByTimestamp(conversation.messages);
   conversation.initialized = true;
   if (conversation.kind === "group") conversation.groupIdentityVersion = 1;
   return initial ? [] : fresh;
+}
+
+// Messenger chỉ ghi giờ cho một cụm tin: tin chưa có giờ đi theo tin có giờ đứng ngay trước nó. Sắp theo giờ của
+// tin đầu cụm (ổn định, giữ thứ tự DOM khi bằng nhau). Trước đây chỉ sắp khi MỌI tin đều có giờ, nên chỉ cần một tin
+// chưa rõ giờ là cả danh sách ngừng được sắp, tin cũ đọc lại nằm mãi ở cuối như tin mới nhất.
+export function orderByTimestamp(messages: Message[]): Message[] {
+  const units: { at: number; rows: Message[] }[] = [];
+  for (const m of messages) {
+    if (m.timestamp !== null || !units.length) units.push({ at: m.timestamp ?? -Infinity, rows: [m] });
+    else units.at(-1)!.rows.push(m);
+  }
+  return units.map((unit, i) => ({ unit, i })).sort((a, b) => a.unit.at - b.unit.at || a.i - b.i).flatMap(({ unit }) => unit.rows);
 }
 
 export const latestId = (c: Conversation) => c.messages.at(-1)?.id ?? null;
@@ -94,11 +106,29 @@ function alignBySequence(c: Conversation, observed: Omit<Message, "baseline">[])
   });
 }
 
+// Lượt đọc đáy là một đoạn liên tục của dòng thời gian. Tin đã lưu nằm SAU điểm bắt đầu đoạn đó mà không còn trong
+// đoạn, không có ID máy chủ, lại có bản sao cùng chiều + nội dung nằm TRƯỚC đoạn → đó là bóng ma của một tin cũ
+// (ID suy từ giờ nên đổi giữa các lượt đọc) bị đẩy xuống cuối, hiện như tin mới nhất. Bỏ bóng ma, giữ bản gốc.
+// Tin lặp thật nằm trong đoạn nên không bị đụng; tin không có bản sao cũ cũng không bị đụng.
+function dropGhostTwins(c: Conversation, observed: Omit<Message, "baseline">[]) {
+  const key = (m: Pick<Message, "direction" | "text" | "attachments" | "sender">) => JSON.stringify([
+    m.direction, m.text.normalize("NFC"), (m.attachments ?? []).map(a => [a.kind, Boolean(a.sticker)]),
+    c.kind === "group" ? m.sender?.id ?? m.sender?.name.normalize("NFC") ?? null : null,
+  ]);
+  const inWindow = new Set(observed.map(m => canonicalMessageId(c, m)));
+  const positions = c.messages.flatMap((m, i) => inWindow.has(m.id) ? [i] : []);
+  if (positions.length < 3) return;
+  const start = positions[0];
+  const older = new Set(c.messages.slice(0, start).map(key));
+  c.messages = c.messages.filter((m, i) => i < start || inWindow.has(m.id) || m.platformMessageId || !older.has(key(m)));
+}
+
 // A bottom snapshot can extend the timeline even when Messenger gives the new
 // messages no absolute time. Require overlap with the cache before trusting an
 // undated tail. A verified server time also anchors a window without overlap.
 export function ingestLatest(conversation: Conversation, observed: Omit<Message, "baseline">[]): Message[] {
   const fresh = ingest(conversation, observed);
+  dropGhostTwins(conversation, observed);
   const last = observed.at(-1);
   if (!last) return fresh;
   const current = new Map(conversation.messages.map(m => [m.id, m]));

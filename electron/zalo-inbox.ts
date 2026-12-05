@@ -66,3 +66,39 @@ function waitForInboxChange(previous: string, rowsSelector: string): Promise<str
 export function zaloInboxProbe(previous: string) {
   return `(${waitForInboxChange.toString()})(${JSON.stringify(previous)}, ${JSON.stringify(ZALO_ROWS)})`;
 }
+
+// Mở hội thoại `id` trong trang Zalo duy nhất: danh sách của Zalo ảo hoá nên dòng có thể chưa vẽ, cuộn tìm rồi mới bấm.
+function findAndOpenRow(id: string, rowsSelector: string): Promise<boolean> {
+  const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  const list = document.querySelector("#conversationListId");
+  const pane = () => [list, list?.querySelector(".ReactVirtualized__Grid"), list?.parentElement]
+    .find(element => element && element.scrollHeight > element.clientHeight);
+  const find = () => Array.from(document.querySelectorAll(rowsSelector)).find(row => row.getAttribute("anim-data-id") === id);
+  return (async () => {
+    let row = find();
+    let scrolled = false;
+    if (!row) {
+      const box = pane();
+      if (!box) return false;
+      scrolled = true;
+      box.scrollTop = 0;
+      await sleep(250);
+      for (let step = 0; step < 80 && !(row = find()); step++) {
+        const before = box.scrollTop;
+        box.scrollBy(0, Math.max(1, box.clientHeight - 48));
+        await sleep(250);
+        if (box.scrollTop === before) break;
+      }
+    }
+    const item = row?.querySelector<HTMLElement>(".conv-item");
+    if (!item) return false;
+    item.click();
+    // Trả danh sách về đầu để lượt đọc inbox sau thấy lại các hội thoại mới nhất.
+    if (scrolled) setTimeout(() => { const box = pane(); if (box) box.scrollTop = 0; }, 300);
+    return true;
+  })();
+}
+
+export function zaloOpenRowProbe(id: string) {
+  return `(${findAndOpenRow.toString()})(${JSON.stringify(id)}, ${JSON.stringify(ZALO_ROWS)})`;
+}

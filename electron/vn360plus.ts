@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { VN360PLUS_ORIGIN, vnArrivals, vnLatestIds, type VnCredentials, type VnCursor, type VnFriend, type VnImageSend, type VnMessage, type VnPerson, type VnSavedSignIn, type VnSend, type VnSession } from "../src/core/vn360plus.ts";
+import { VN360PLUS_ORIGIN, vnArrivals, vnLatestIds, type VnId, type VnCredentials, type VnCursor, type VnFriend, type VnImageSend, type VnMessage, type VnPerson, type VnSavedSignIn, type VnSend, type VnSession } from "../src/core/vn360plus.ts";
 import { sniffImage, VN_IMAGE_MAX } from "../src/core/vn-image.ts";
 import type { Vault } from "./vault.ts";
 
@@ -36,7 +36,7 @@ export class Vn360Plus {
   private run = 0;
   private timer?: ReturnType<typeof setTimeout>;
   // Mốc tin cuối của từng bạn ở lượt đọc trước; undefined = chưa đọc lượt nào từ lúc đăng nhập.
-  private seen?: Map<string, number>;
+  private seen?: Map<string, VnId | null>;
 
   constructor(
     private vault: Vault,
@@ -128,7 +128,7 @@ export class Vn360Plus {
   }
 
   // Ảnh riêng tư: cần mã đăng nhập nên main tải rồi đưa cho cửa sổ dạng data:, mã không rời main.
-  image(id: number) {
+  image(id: VnId) {
     return this.authorized<string>(`/images/${id}`, undefined, async response => {
       const bytes = new Uint8Array(await response.arrayBuffer());
       const mime = sniffImage(bytes);
@@ -137,10 +137,10 @@ export class Vn360Plus {
     });
   }
 
-  async markRead(username: string, upTo: number) {
+  async markRead(username: string, upTo: VnId) {
     const result = await this.authorized<{ updated: number }>(`${this.friendPath(username)}/read`, { method: "POST", body: JSON.stringify({ up_to: upTo }) });
     const friend = this.state.phase === "signedIn" && this.state.friends.find(person => person.username === username);
-    if (friend && friend.unread && friend.last_message && friend.last_message.id <= upTo && result.updated > 0 && this.state.phase === "signedIn")
+    if (friend && friend.unread && friend.last_message && (friend.last_message.id === upTo || (typeof friend.last_message.id === "number" && typeof upTo === "number" && friend.last_message.id <= upTo)) && result.updated > 0 && this.state.phase === "signedIn")
       this.update({ ...this.state, friends: this.state.friends.map(person => person === friend ? { ...person, unread: 0 } : person) });
     return result;
   }

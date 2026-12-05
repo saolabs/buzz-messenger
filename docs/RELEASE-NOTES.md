@@ -1,10 +1,10 @@
-# Buzz! Messenger v0.5.2
+# Buzz! Messenger v0.5.3
 
 ## What's new
 
-- New messages from VN360Plus and Zalo now open that chat window automatically, even when you are not in the conversation (the window flashes the taskbar without taking focus).
-- A BUZZ!!! takes priority: its window comes to the front, takes focus, shakes and plays the sound. For Zalo it also takes over the shared Zalo Web session so the message loads at once.
-- A window opened by an incoming message now also plays the sound or shake for the message that opened it.
+- VN360Plus: BUZZ and new messages now shake and play the sound again. The server now uses UUID message ids; the app compared them as numbers, so it never noticed a new message. Fixes opening a chat window for incoming messages too.
+- Zalo: opening a contact now scrolls Zalo's single hidden session to that person and clicks them, even when their row is not currently rendered.
+- Messenger: messages are now ordered by their time even when some have no time yet; old messages re-read later no longer sink to the end as the "newest". Stale copies of an old message left at the end of a chat are removed.
 
 ## Storage change (since 0.3.0) - please read
 
@@ -13,9 +13,9 @@
 
 ## Tiếng Việt
 
-- Tin mới từ VN360Plus và Zalo tự mở cửa sổ chat với người đó, kể cả khi bạn đang không ở hội thoại ấy (nháy thanh tác vụ, không cướp focus).
-- BUZZ!!! được ưu tiên: cửa sổ lên trước, nhận focus, rung và phát âm thanh. Với Zalo, cửa sổ còn giành phiên Zalo Web dùng chung để tin tải ngay.
-- Cửa sổ mở vì tin đến cũng rung hoặc kêu cho chính tin đã mở nó.
+- VN360Plus: BUZZ và tin mới rung, kêu lại như cũ. Máy chủ nay dùng id UUID mà app so như số nên không nhận ra tin mới; cửa sổ tự mở khi có tin đến cũng chạy lại.
+- Zalo: mở một người sẽ cuộn phiên Zalo ẩn duy nhất tới đúng người đó và bấm, kể cả khi dòng của họ chưa được vẽ.
+- Messenger: tin được sắp theo giờ kể cả khi vài tin chưa rõ giờ; tin cũ đọc lại không còn nằm cuối như tin mới nhất. Bản sao thừa của tin cũ nằm cuối hội thoại được bỏ.
 - **Cách lưu (từ 0.3.0):** không dùng Keychain/kho khóa hệ điều hành. Khóa giải mã nằm cùng thư mục dữ liệu, ai đọc được thư mục đó thì giải mã được; đừng lưu đăng nhập trên máy dùng chung. Nâng từ 0.2.x trở xuống cần đăng nhập lại một lần.
 
 ## Verification and limits

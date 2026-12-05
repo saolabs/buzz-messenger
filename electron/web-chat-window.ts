@@ -1,7 +1,7 @@
 import { session, shell, WebContentsView, type BrowserWindow } from "electron";
 import { allowsWebChatSignInRedirect, allowsWebChatUrl, CHAT_PROVIDERS, type WebChatBounds, type WebChatProvider, type WebChatStatus } from "../src/core/chat-providers.ts";
 import type { WebChatInbox } from "../src/core/types.ts";
-import { zaloInboxProbe, ZALO_ROWS } from "./zalo-inbox.ts";
+import { zaloInboxProbe, zaloOpenRowProbe } from "./zalo-inbox.ts";
 import { zaloAddContactProbe } from "./zalo-add-contact.ts";
 import { audioProbe, composerProbe, downloadProbe, focusProbe, readThreadProbe, submitGuardProbe, thumbnailProbe, threadProbe, type ComposerState, type ZaloPageThread } from "./zalo-thread.ts";
 import { normalizeZaloText, zaloText, type ZaloAddContactResult, type ZaloSendResult, type ZaloThread, type ZaloThreadView } from "../src/core/zalo.ts";
@@ -129,10 +129,7 @@ export class WebChatWindow {
       return;
     }
     const wc = this.view.webContents;
-    void wc.executeJavaScriptInIsolatedWorld(1001, [{ code: `{
-      const row = Array.from(document.querySelectorAll(${JSON.stringify(ZALO_ROWS)})).find(row => row.getAttribute('anim-data-id') === ${JSON.stringify(id)});
-      row?.querySelector('.conv-item')?.click();
-    }` }]).catch(() => undefined);
+    void wc.executeJavaScriptInIsolatedWorld(1001, [{ code: zaloOpenRowProbe(id) }]).catch(() => undefined);
   }
 
   /** Mở hội thoại `id` trên trang Zalo và báo mỗi khi nội dung đổi, cho tới khi mở hội thoại khác hoặc đóng. */

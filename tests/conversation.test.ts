@@ -128,3 +128,27 @@ test("tên người ngắn ↔ đầy đủ và gợi ý '· Trả lời?' khôn
   ingest(c, [{ ...m, sender: { name: "Anh Tuấn" } }]);
   assert.equal(c.messages[0].sender?.name, "Hoàng Anh Tuấn");
 });
+
+test("bóng ma của tin cũ bị đẩy xuống cuối được bỏ, tin lặp thật trong đoạn đáy được giữ", async () => {
+  const { ingestLatest } = await import("../src/core/conversation.ts");
+  const msg = (id: string, text: string, direction: "incoming" | "outgoing", timestamp: number | null, extra = {}) =>
+    ({ id, text, direction, timestamp, precision: "minute", observedAt: 1, ...extra }) as never;
+  const c = {
+    id: "c", accountId: "a", platformId: "p", name: "N", url: "u", initialized: true, kind: "direct", discoveredAt: 1,
+    messages: [msg("old-ok", "ok nhé", "outgoing", 1000), msg("a", "một", "incoming", 2000), msg("b", "hai", "outgoing", 3000), msg("c", "ba", "incoming", 4000),
+      msg("ghost", "ok nhé", "outgoing", null)],
+  } as never as Parameters<typeof ingestLatest>[0];
+  ingestLatest(c, [msg("a", "một", "incoming", 2000), msg("b", "hai", "outgoing", 3000), msg("c", "ba", "incoming", 4000)]);
+  assert.deepEqual(c.messages.map(m => m.id), ["old-ok", "a", "b", "c"]);
+  ingestLatest(c, [msg("b", "hai", "outgoing", 3000), msg("c", "ba", "incoming", 4000), msg("again", "ok nhé", "outgoing", 5000)]);
+  assert.deepEqual(c.messages.map(m => m.id), ["old-ok", "a", "b", "c", "again"]);
+});
+
+test("tin chưa rõ giờ đi theo cụm có giờ trước nó; một tin chưa rõ giờ không làm cả danh sách ngừng được sắp", async () => {
+  const { orderByTimestamp } = await import("../src/core/conversation.ts");
+  const m = (id: string, timestamp: number | null) => ({ id, timestamp }) as never;
+  const ids = (rows: unknown[]) => (rows as { id: string }[]).map(x => x.id);
+  assert.deepEqual(ids(orderByTimestamp([m("c", 3000), m("a", 1000), m("a2", null), m("b", 2000)])), ["a", "a2", "b", "c"]);
+  assert.deepEqual(ids(orderByTimestamp([m("lead", null), m("b", 2000), m("a", 1000)])), ["lead", "a", "b"]);
+  assert.deepEqual(ids(orderByTimestamp([m("x", 1000), m("y", 1000), m("z", 1000)])), ["x", "y", "z"]);
+});
